@@ -37,13 +37,20 @@
 - 프로젝트 삭제: 프로젝트 머리의 [삭제] → 확인 창 → 폴더 전체를 macOS 휴지통으로 옮긴다(`/usr/bin/trash`, Finder의 "되돌려 놓기"로 복구 가능). 영구 삭제는 하지 않는다. 그 프로젝트의 작업이 실행 중이면 거부한다. API는 `DELETE /api/projects/<이름>`, 본문 `{"confirm":"<이름>"}`.
 - `projects/sample`은 확인용 예제다. 필요 없으면 지워도 된다.
 
+## 형상관리 (GitHub, 2026-12-06)
+- 저장소: https://github.com/mini-note/my-youtube (공개), 브랜치 `main`. 커밋·푸시는 사용자가 요청할 때만 한다.
+- `.gitignore`는 "모두 빼고 정한 것만 올리는" 방식이다. 올리는 것: `studio/`, `site/`, `projects/*`(소스만, `out/` 제외), `CLAUDE.md`, `package.json`, `.claude/settings.json`, `tools/`의 설치 목록 두 개. 새 최상위 폴더나 파일을 올리려면 `.gitignore`에 `!/이름`을 더한다.
+- 절대 올리지 않는다: `voice/`(본인 녹음), `.secrets/`, `구글 유튜브 설정/`(OAuth 클라이언트 비밀번호), `tools/`의 모델·환경, `refs/`, `auto/`, 결과물(wav·mp4 등).
+- 공개 저장소다. 커밋하는 파일에 메일 주소, 컴퓨터 경로(`/Users/…`), 다른 GitHub 계정 이름 같은 개인 정보를 넣지 않는다.
+- 계정: 이 맥 `gh`의 기본 계정은 다른 계정이다(바꾸지 않는다). 이 폴더의 git은 저장소 설정 `credential.https://github.com.helper`가 `gh auth token --user mini-note`로 mini-note 토큰을 꺼내 올린다. 커밋 작성자는 mini-note의 noreply 메일(저장소 설정 `user.email`).
+
 ## 자동 제작 (무인, 2026-12-06 사용자가 만들기로 함)
 스튜디오 "자동화" 탭: 주제 대기열 → 대본(Claude) → 내레이션(본인 목소리, 다시 읽히기) → 그림(Claude) → 렌더 → 자동 점검 → AI 검토(Claude) → YouTube 비공개 업로드. 자세한 흐름은 `studio/README.md` "자동 제작".
 - 코드: `studio/auto.mjs`(단계), `studio/youtube.mjs`(OAuth·업로드), `studio/auto/prompts/*.md`(Claude 단계 프롬프트), `studio/auto/tools.mjs`(그림 단계 도구), `studio/auto/cli.mjs`(예약 실행). 데이터: `auto/queue.json`, `auto/settings.json`, `auto/logs/`.
 - 자동 제작이 띄운 헤드리스 Claude 는 사용자가 미리 승인한 실행이다. 확인 질문 없이 끝까지 진행하고, 프롬프트에 적힌 파일·명령만 쓴다. 기반 프로젝트가 Lemo 스타일이어도 "Lemo 영상 시작 전 확인" 규칙은 이 실행에는 적용하지 않는다(사용자가 자동화를 승인함).
 - 업로드는 비공개(또는 예약 공개)만. 공개 전환은 사용자가 YouTube Studio 에서 직접 한다(사람 확인 한 번, 2026-12-06 합의). AI 사용 표시(containsSyntheticMedia)는 기본으로 켠다(합성한 본인 목소리).
 - YouTube 연결: Google Cloud OAuth 동의 화면은 "프로덕션"(2026-12-06 게시, 검증은 받지 않음 → 로그인 때 "확인하지 않은 앱" 화면에서 [고급]으로 진행). 앱 이름 `mini-note-video`. 테스트 상태 때와 달리 7일마다 끊기지 않는다.
-  - 브랜딩 페이지 원본은 `site/`(index·privacy·terms). 게시 주소 https://mini-note.github.io/ (GitHub 저장소 `mini-note/mini-note.github.io`, Search Console 소유 확인 파일 `google861dd6ca5e74e2f3.html`은 지우지 않는다). 이 맥의 `gh` 기본 계정은 이 저장소에 쓰기 권한이 없어서 올리기는 사용자가 GitHub 웹에서 한다.
+  - 브랜딩 페이지 원본은 `site/`(index·privacy·terms). 게시 주소 https://mini-note.github.io/ (GitHub 저장소 `mini-note/mini-note.github.io`, Search Console 소유 확인 파일 `google861dd6ca5e74e2f3.html`은 지우지 않는다). `site/`를 고치면 이 저장소에도 올린다(GitHub 웹에서, 또는 `GH_TOKEN=$(gh auth token --user mini-note) gh api …`).
   - YouTube 브랜드 규정상 앱 이름에 YouTube·YT 같은 말을 넣지 않는다. 페이지의 앱 이름은 동의 화면의 앱 이름과 같아야 한다. 개인정보처리방침은 스튜디오가 실제로 하는 일(받는 정보: 토큰·채널 이름/ID·업로드 결과, 서버 없음)과 맞춰 썼으니, 업로드 코드가 다른 Google 데이터를 쓰게 되면 `site/privacy.html`도 고쳐 다시 올린다.
 - YouTube 로그인 정보는 `.secrets/youtube/`(권한 600)에만 둔다. 이 폴더와 `voice/`는 자동 제작의 Claude 가 읽지 못하게 막아 두었다. 밖으로 보내지 않는다.
 - 예약은 기본으로 꺼져 있다. 켜면 `~/Library/LaunchAgents/com.my-youtube.auto.plist`(설정에서 끄면 지운다).
