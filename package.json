@@ -1,0 +1,8 @@
+{
+  "name": "my-youtube-studio",
+  "private": true,
+  "description": "my-youtube 로컬 웹 스튜디오 (외부 패키지 없음)",
+  "scripts": {
+    "studio": "node studio/server.mjs --open"
+  }
+}

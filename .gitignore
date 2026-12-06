@@ -1,0 +1,39 @@
+# 기본은 모두 빼고, 올릴 것만 적는다.
+# 녹음(voice/), 로그인 정보(.secrets/, 구글 유튜브 설정/), 모델·환경(tools/ 14GB),
+# 제3자 자료(refs/), 자동 제작 기록(auto/)이 실수로 올라가지 않게 한다.
+/*
+!/.gitignore
+!/CLAUDE.md
+!/package.json
+!/studio/
+!/site/
+!/projects/
+!/tools/
+!/.claude/
+
+# tools: 설치에 쓴 목록만
+/tools/*
+!/tools/cosyvoice-requirements-mac.txt
+!/tools/cosyvoice-build-constraints.txt
+
+# .claude: 공유 설정만 (settings.local.json 은 빼기)
+/.claude/*
+!/.claude/settings.json
+
+# 영상 프로젝트는 소스만. 결과물(렌더·내레이션 음성·업로드 기록)은 빼기
+/projects/*/out/
+
+# 어디에 있든 빼는 것
+.DS_Store
+.secrets/
+*.wav
+*.m4a
+*.mp3
+*.mp4
+*.mov
+*.textClipping
+client_secret*.json
+token.json
+node_modules/
+__pycache__/
+*.pyc

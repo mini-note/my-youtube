@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>player</title>
+<link rel="icon" href="data:,">
+<!-- 콘텐츠 서버(:5174 프로젝트, :5175 mg-styles)가 /_player.html 로 보낸다.
+     영상 페이지를 같은 출처의 iframe으로 열고, 스튜디오 화면이 보낸 시간(t)을 받아 그 프레임을 그린다.
+     두 가지 페이지 규약을 읽는다:
+       Lemo      window.READY / window.render(t) / window.DUR
+       mg-styles window.__ready / window.renderAt(t) / window.DEMO = {width, height, fps, duration} (+ CSS·WAAPI 애니메이션 탐색) -->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #f { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #000; }
+  #msg { position: absolute; inset: 0; display: grid; place-items: center; color: #8a8a93; font: 14px -apple-system, "Apple SD Gothic Neo", sans-serif;
+         pointer-events: none; text-align: center; padding: 24px; white-space: pre-line; }
+</style>
+</head>
+<body>
+<iframe id="f" title="film"></iframe>
+<div id="msg">불러오는 중…</div>
+<script>
+const ALLOWED = __STUDIO_ORIGINS__;
+const q = new URLSearchParams(location.search);
+const f = document.getElementById('f'), msg = document.getElementById('msg');
+const parentOrigin = (location.ancestorOrigins && location.ancestorOrigins[0])
+  || (() => { try { return new URL(document.referrer).origin; } catch { return ''; } })();   // ancestorOrigins가 없는 브라우저(Firefox)
+const post = (m) => { if (ALLOWED.includes(parentOrigin)) parent.postMessage(m, parentOrigin); };
+
+let W = +q.get('w') || 1920, H = +q.get('h') || 1080, mode = null, ready = false;
+const src = q.get('src') || '';
+
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  f.style.width = W + 'px'; f.style.height = H + 'px';
+  f.style.transform = `translate(${(innerWidth - W * s) / 2}px, ${(innerHeight - H * s) / 2}px) scale(${s})`;
+}
+addEventListener('resize', fit);
+
+// 페이지가 못 받은 파일(글꼴·스크립트·페이지 자체): 오류 원인으로 가장 흔하다
+function missing() {
+  try {
+    const perf = f.contentWindow.performance;
+    return [...perf.getEntriesByType('navigation'), ...perf.getEntriesByType('resource')]
+      .filter((e) => e.responseStatus >= 400).map((e) => decodeURIComponent(new URL(e.name).pathname));
+  } catch { return []; }
+}
+const seen = new Set();
+function report(text) {
+  const miss = missing().filter((p) => !seen.has(p));
+  miss.forEach((p) => seen.add(p));
+  const full = text + (miss.length ? `\n없는 파일: ${miss.slice(0, 6).join(', ')}${miss.length > 6 ? ` 외 ${miss.length - 6}개` : ''}` : '');
+  post({ type: 'error', message: full });
+  return full;
+}
+function fail(text) { msg.textContent = report(text); msg.style.display = 'grid'; }
+
+if (!ALLOWED.includes(parentOrigin)) {
+  msg.textContent = '스튜디오 화면 안에서만 열 수 있습니다.';
+} else if (!/^\/(?!\/)[^\s]*$/.test(src)) {
+  fail('잘못된 페이지 경로');
+} else {
+  fit();
+  f.src = src;
+  const t0 = Date.now();
+  let hooked = null;
+  const hook = () => {   // 페이지 오류를 스튜디오 화면에 알린다
+    const w = f.contentWindow;
+    if (!w || hooked === w) return;
+    hooked = w;
+    w.addEventListener('error', (e) => report('페이지 오류: ' + String((e.error && e.error.message) || (e.message || '').replace(/^Uncaught\s*/, '') || '원인 불명')));
+    w.addEventListener('unhandledrejection', (e) => report('페이지 오류: ' + String(e.reason && e.reason.message || e.reason)));
+  };
+  f.addEventListener('load', hook);
+  const poll = setInterval(async () => {
+    let w;
+    try { w = f.contentWindow; hook(); } catch { return; }
+    if (!w) return;
+    if (w.READY === true || w.__ready === true) {
+      clearInterval(poll);
+      if (typeof w.render === 'function') mode = 'lemo';
+      else if (typeof w.renderAt === 'function') mode = 'mg';
+      else return fail('페이지에 render(t) 또는 renderAt(t) 가 없습니다.');
+      try { await (w.document.fonts && w.document.fonts.ready); } catch {}
+      const D = w.DEMO || {};
+      if (!q.get('w') && D.width) { W = +D.width; H = +D.height; fit(); }
+      const dur = +w.DUR || +D.duration || +q.get('dur') || 10;
+      ready = true;
+      msg.style.display = 'none';
+      post({ type: 'ready', mode, dur, w: W, h: H, fps: +D.fps || +q.get('fps') || 0 });
+      request(+q.get('t') || 0);
+    } else if (Date.now() - t0 > 20000) {
+      clearInterval(poll);
+      fail('20초가 지나도 페이지가 준비되지 않았습니다.\nREADY(또는 __ready)를 true로 바꾸는 줄까지 가는지 확인하세요.\n(이 iframe을 오른쪽 클릭 → 검사 → 콘솔)');
+    }
+  }, 50);
+}
+
+async function draw(t) {
+  const w = f.contentWindow;
+  if (mode === 'mg') {
+    for (const a of w.document.getAnimations()) { try { a.pause(); a.currentTime = t * 1000; } catch {} }
+    await w.renderAt(t);
+  } else {
+    await w.render(t);
+  }
+}
+
+// 늦게 온 요청만 그린다(재생 중에 그리기가 느려도 밀리지 않게)
+let busy = false, pending = null;
+function request(t) { pending = t; if (!busy) pump(); }
+async function pump() {
+  busy = true;
+  while (pending !== null) {
+    const t = pending; pending = null;
+    const s = performance.now();
+    try { await draw(t); post({ type: 'drawn', t, ms: performance.now() - s }); }
+    catch (e) { report(`render(${t.toFixed(3)}) 오류: ${e && e.message || e}`); }
+  }
+  busy = false;
+}
+
+addEventListener('message', (e) => {
+  if (!ALLOWED.includes(e.origin) || e.source !== parent) return;
+  const m = e.data || {};
+  if (m.type === 'seek' && ready && Number.isFinite(m.t)) request(m.t);
+});
+</script>
+</body>
+</html>
