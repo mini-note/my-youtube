@@ -39,6 +39,7 @@
 
 ## 형상관리 (GitHub, 2026-12-06)
 - 저장소: https://github.com/mini-note/my-youtube (공개), 브랜치 `main`. 커밋·푸시는 사용자가 요청할 때만 한다.
+- 커밋 메시지에 `Co-Authored-By: Claude …` 줄을 넣지 않는다. GitHub Contributors에 claude가 뜨지 않게 하려는 것이다(2026-12-06 사용자 요청, 첫 두 커밋에서도 지움).
 - `.gitignore`는 "모두 빼고 정한 것만 올리는" 방식이다. 올리는 것: `studio/`, `site/`, `projects/*`(소스만, `out/` 제외), `CLAUDE.md`, `package.json`, `.claude/settings.json`, `tools/`의 설치 목록 두 개. 새 최상위 폴더나 파일을 올리려면 `.gitignore`에 `!/이름`을 더한다.
 - 절대 올리지 않는다: `voice/`(본인 녹음), `.secrets/`, `구글 유튜브 설정/`(OAuth 클라이언트 비밀번호), `tools/`의 모델·환경, `refs/`, `auto/`, 결과물(wav·mp4 등).
 - 공개 저장소다. 커밋하는 파일에 메일 주소, 컴퓨터 경로(`/Users/…`), 다른 GitHub 계정 이름 같은 개인 정보를 넣지 않는다.
