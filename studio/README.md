@@ -76,9 +76,19 @@ http://127.0.0.1:5173 · 끝낼 때 터미널에서 Ctrl-C.
   - 작업 폴더(그 프로젝트) 안만 고칠 수 있고, 읽기는 기반 프로젝트·CLAUDE.md·Lemo 라이브러리 등 정해 둔 곳만. `.secrets/`, `voice/`는 못 읽는다.
   - 명령은 `node studio/auto/tools.mjs …`만 된다(대본 단계는 명령 없이 웹 검색만). 사용자 설정·MCP 연결·스킬은 싣지 않는다.
   - 단계마다 한도(달러 환산)와 시간 제한이 있다(설정 → 고급).
-- `studio/auto/tools.mjs`: stills, sheet, check, readcheck, events, audio, fonts, glyphs. 사람도 쓸 수 있다.
+- `studio/auto/tools.mjs`: stills, sheet(--act), thumbs, check, readcheck, events, audio, fonts, glyphs. 사람도 쓸 수 있다.
 - 예약: 설정에서 켜면 `~/Library/LaunchAgents/com.my-youtube.auto.plist`를 등록한다. 그 시각에 `studio/auto/cli.mjs scheduled`가 스튜디오 서버를 (꺼져 있으면) 켜고 1편을 시작한다. 하루 최대 편수까지 이어서 만든다. 로그는 `auto/logs/`.
 - 만드는 동안은 `caffeinate`로 맥이 잠들지 않게 한다.
+
+### IFVERSE 10분 영상 (우주를 고른 주제)
+주제를 넣을 때 우주(`verse`)를 고르면 10분 가로 영상(1920×1080, 24fps)으로 만든다.
+- **우주 목록:** `studio/auto/verses.json`(우주 → Lemo 스타일 → 기반 프로젝트). `ready: true` 인 우주만 받는다. 기반 폴더에는 부품 설명 `KIT.md` 와 연출 문법 `TREATMENT.md` 가 있다.
+- **대본** (`prompts/script-long.md`): `narration.json`(90~115문장), `acts.json`(막 5~7개), `PLAN.md`, `FACTS.md`, `score.json`(음악 분위기), `youtube.json`. 드라마 다섯 요소(원하는 것·대가·맞서는 인물과 대립·반전·마지막 선택)를 지킨다.
+- **그림:** 막마다 Claude 를 한 번씩 부른다(`prompts/visual-act.md`). 막이 끝날 때마다 check 를 돈다. 멈추면 그 막부터 이어서 한다(`actsDone`). 그다음 썸네일 시안 셋(`prompts/thumbs.md`, `tools.mjs thumbs`)을 만들고 효과음 시각(events)을 뽑는다.
+- **AI 검토** (`prompts/review-long.md`): 막마다 한 장씩 모은 그림을 보고 썸네일 하나를 고른다 → `out/thumbnail.png`.
+- **올리기:** 영상을 올린 뒤 `thumbnails.set` 으로 썸네일을 넣는다(채널 인증이 없으면 기록만 남긴다). 설명에는 acts.json 의 막 제목으로 챕터를 붙인다. `keepFiles` 가 false 면 올린 뒤 큰 중간 파일을 지운다.
+- **멈춤:** 대본 승인 때 `stopAfter`(예: `"voice"`)를 주면 그 단계가 끝난 뒤 사람 확인으로 멈춘다.
+- **관련 파일:** 썸네일·제목 규칙 `studio/auto/thumbnail-guide.md`, 주제 후보 `studio/auto/topic-bank.md`.
 
 ## YouTube 연결 (`studio/youtube.mjs`)
 

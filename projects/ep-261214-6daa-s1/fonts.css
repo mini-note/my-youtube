@@ -1,0 +1,8 @@
+/* OFL 글꼴. Pretendard(한글 본문·제목, github.com/orioncactus/pretendard), Jost(숫자·영문, github.com/google/fonts), Black Han Sans(썸네일). 라이선스는 fonts/ 안의 txt. */
+@font-face{font-family:"Pretendard";src:url("fonts/Pretendard-SemiBold.otf");font-weight:600}
+@font-face{font-family:"Pretendard";src:url("fonts/Pretendard-Bold.otf");font-weight:700}
+@font-face{font-family:"Pretendard";src:url("fonts/Pretendard-ExtraBold.otf");font-weight:800}
+@font-face{font-family:"Jost";src:url("fonts/Jost-600.ttf");font-weight:600}
+@font-face{font-family:"Jost";src:url("fonts/Jost-700.ttf");font-weight:700}
+@font-face{font-family:"Jost";src:url("fonts/Jost-800.ttf");font-weight:800}
+@font-face{font-family:"Black Han Sans";src:url("fonts/BlackHanSans-Regular.ttf");font-weight:400}

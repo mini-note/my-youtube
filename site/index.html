@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mini-note-video</title>
-<meta name="description" content="운영자가 자기 컴퓨터에서 만든 짧은 영상을 자기 YouTube 채널에 비공개로 올리는 개인용 업로드 프로그램">
+<meta name="description" content="운영자가 자기 컴퓨터에서 만든 영상을 자기 YouTube 채널에 비공개로 올리고 그 채널의 성과를 읽는 개인용 프로그램">
 <style>
   :root { --ink: #1f2328; --muted: #59636e; --line: #d8dee4; --bg: #fbfaf7; --card: #fff; --accent: #2a62a8; }
   * { box-sizing: border-box; }
@@ -42,22 +42,24 @@
 
 <main class="wrap">
   <h1>mini-note-video</h1>
-  <p class="lead">운영자가 자기 컴퓨터에서 만든 짧은 영상을 자기 YouTube 채널에 올리는 개인용 업로드 프로그램입니다.</p>
+  <p class="lead">운영자가 자기 컴퓨터에서 만든 영상을 자기 YouTube 채널에 올리고, 그 채널의 성과를 읽는 개인용 프로그램입니다.</p>
 
   <h2>하는 일</h2>
   <ul>
     <li>운영자의 컴퓨터(macOS)에서 돌아가는 개인용 영상 제작 도구의 업로드 기능입니다. 따로 운영하는 서버는 없습니다.</li>
     <li>Google 계정으로 연결하면, 완성한 영상을 그 계정의 YouTube 채널에 <strong>비공개</strong> 또는 <strong>예약 공개</strong>로 올립니다. 공개로 바꾸는 일은 채널 주인이 YouTube Studio에서 직접 합니다.</li>
+    <li>채널 주인이 원하면 연결한 채널의 성과(조회·시청 유지율·유입 경로·노출)를 읽어 다음 영상을 고칠 보고서를 만듭니다.</li>
     <li>운영자 본인 채널에 쓰려고 만들었습니다. 다른 사람에게 배포하거나 판매하지 않습니다.</li>
   </ul>
 
   <h2>Google 계정에서 쓰는 권한</h2>
   <table>
     <tr><th>권한</th><th>쓰는 곳</th></tr>
-    <tr><td><code>youtube.upload</code><br>YouTube 동영상 업로드</td><td>완성한 영상과 제목·설명·태그를 연결한 채널에 올립니다.</td></tr>
-    <tr><td><code>youtube.readonly</code><br>YouTube 계정 보기</td><td>연결한 채널의 이름과 ID를 읽어, 어느 채널에 올리는지 화면에 보여 줍니다.</td></tr>
+    <tr><td><code>youtube.upload</code><br>YouTube 동영상 업로드</td><td>완성한 영상과 썸네일, 제목·설명·태그를 연결한 채널에 올립니다.</td></tr>
+    <tr><td><code>youtube.readonly</code><br>YouTube 계정 보기</td><td>연결한 채널의 이름·ID와 그 채널 영상의 상태·조회수를 읽습니다. 영상 주제를 조사할 때 공개 동영상을 검색합니다.</td></tr>
+    <tr><td><code>yt-analytics.readonly</code><br>YouTube 분석 보기</td><td>연결한 채널의 성과(조회·시청 시간·시청 유지율·유입 경로·노출 수·노출 클릭률)를 읽어 채널 주인에게 보고서를 만듭니다.</td></tr>
   </table>
-  <p>이 밖의 정보(이메일 주소, 시청 기록, 구독, 댓글 등)는 읽거나 바꾸지 않습니다. 연결 정보는 앱을 실행하는 컴퓨터에만 저장하고, Google 말고 다른 곳으로 보내지 않습니다. 자세한 내용은 <a href="privacy.html">개인정보처리방침</a>에 있습니다.</p>
+  <p>이 밖의 정보(이메일 주소, 본인의 시청 기록, 구독 목록, 댓글 등)는 읽지 않고, 영상을 고치거나 지우는 권한은 받지 않습니다. 정보는 앱을 실행하는 컴퓨터에만 저장합니다. 채널 주인의 AI 도우미가 성과 숫자를 읽는 경우를 포함한 자세한 내용은 <a href="privacy.html">개인정보처리방침</a>에 있습니다.</p>
 
   <h2>문서</h2>
   <ul>
@@ -70,7 +72,7 @@
 
   <section class="en" lang="en">
     <h2>About (English)</h2>
-    <p><strong>mini-note-video</strong> is a personal desktop tool that uploads short videos made on its operator's own computer to the operator's own YouTube channel, as private or scheduled videos. It uses YouTube API Services with two scopes: <code>youtube.upload</code> (upload videos) and <code>youtube.readonly</code> (show the connected channel's name). It has no server: credentials stay on the computer that runs it and are not sent anywhere except Google. See the <a href="privacy.html">Privacy Policy</a> and the <a href="terms.html">Terms of Service</a>.</p>
+    <p><strong>mini-note-video</strong> is a personal desktop tool that uploads videos made on its operator's own computer to the operator's own YouTube channel, as private or scheduled videos, and reads that channel's performance. It uses YouTube API Services with three scopes: <code>youtube.upload</code> (upload videos and thumbnails), <code>youtube.readonly</code> (the connected channel's name, its own videos' status and views, and public search for topic research) and <code>yt-analytics.readonly</code> (the channel's aggregated analytics, for performance reports to the owner). It has no server: credentials and data stay on the computer that runs it. See the <a href="privacy.html">Privacy Policy</a> and the <a href="terms.html">Terms of Service</a>.</p>
   </section>
 </main>
 

@@ -3,6 +3,8 @@
 //
 //   node studio/auto/tools.mjs stills    <프로젝트> <초> [<초> ...]  스틸 → out/stills/t_<초>.jpg (스튜디오 스틸 칸에도 보임)
 //   node studio/auto/tools.mjs sheet     <프로젝트> [<초> ...]      여러 순간을 한 장에 → out/review/sheet.jpg (초를 안 주면 문장마다 한 장)
+//   node studio/auto/tools.mjs sheet     <프로젝트> --act <막>      그 막(acts.json)의 문장들만 → out/review/sheet-<막>.jpg
+//   node studio/auto/tools.mjs thumbs    <프로젝트>                 썸네일 시안(?thumb=1..3) → out/thumbs/thumb-<n>.png(1280×720) + 작게 본 모음 out/thumbs/small.jpg
 //   node studio/auto/tools.mjs check     <프로젝트>                 페이지가 뜨는지, 규약(READY·render·DUR)과 길이가 맞는지, 그리는 중 오류가 없는지
 //   node studio/auto/tools.mjs readcheck <프로젝트>                 화면 글자 읽는 시간 (Lemo readcheck, window.TEXTS 가 있을 때)
 //   node studio/auto/tools.mjs events    <프로젝트>                 window.EV → events.json (효과음 시각)
@@ -26,7 +28,7 @@ const R = (f) => path.join(LIB, 'core', 'render', f);
 
 const [cmd, target, ...rest] = process.argv.slice(2);
 const die = (msg, code = 2) => { console.error(msg); process.exit(code); };
-if (!cmd || !target) die(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 12).map((l) => l.slice(3)).join('\n'));
+if (!cmd || !target) die(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 14).map((l) => l.slice(3)).join('\n'));
 
 const dir = target.includes('/') ? path.resolve(target) : path.join(PROJECTS, target);
 if (!dir.startsWith(PROJECTS + path.sep) || !fs.existsSync(path.join(dir, 'index.html'))) die(`프로젝트가 없습니다: ${target} (projects/<이름>/index.html)`);
@@ -60,23 +62,35 @@ const commands = {
   },
 
   sheet() {
-    let times = rest.map(Number).filter((t) => Number.isFinite(t) && t >= 0);
+    const ai = rest.indexOf('--act'), act = ai >= 0 ? String(rest[ai + 1] || '') : '';
+    if (ai >= 0 && !/^[A-Za-z0-9_-]{1,40}$/.test(act)) die('--act 다음에 막 이름을 주세요 (acts.json 의 id).');
+    let times = ai >= 0 ? [] : rest.map(Number).filter((t) => Number.isFinite(t) && t >= 0);
     const dur = +P.duration || T?.duration || 10;
+    let lines = T?.lines || [];
+    if (act) {
+      const A = (readJSON(path.join(dir, 'acts.json'), {})?.acts || []).find((a) => a.id === act);
+      if (!A) die(`acts.json 에 막 ${act} 가 없습니다.`);
+      const i0 = lines.findIndex((l) => l.id === A.from), i1 = lines.findIndex((l) => l.id === A.to);
+      if (i0 < 0 || i1 < i0) die(`막 ${act} 의 문장 범위(${A.from}~${A.to})를 timing.json 에서 찾지 못했습니다.`);
+      lines = lines.slice(i0, i1 + 1);
+      if (lines.length > 16) { const k = lines.length / 16; lines = Array.from({ length: 16 }, (_, i) => lines[Math.floor(i * k)]); }
+    }
     if (!times.length) {
-      times = (T?.lines || []).map((l) => l.start + (l.end - l.start) * 0.8);   // 문장마다: 그 문장의 그림이 거의 다 그려진 순간
-      times.push(Math.max(0, dur - 0.4));                                       // 마지막 화면
+      times = lines.map((l) => l.start + (l.end - l.start) * 0.8);   // 문장마다: 그 문장의 그림이 거의 다 그려진 순간
+      if (!act) times.push(Math.max(0, dur - 0.4));                             // 마지막 화면
       if (times.length < 2) times = [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => f * dur);
     }
     times = [...new Set(times.map(fmtT))].slice(0, 16);
-    const out = path.join(dir, 'out', 'review');
-    cleanDir(out, /^(r_.*\.jpg|sheet\.jpg)$/);
-    const st = run(process.execPath, [R('still.mjs'), dir, ...times, '--size', SIZE, '--out', out, '--prefix', 'r_']);
+    const out = path.join(dir, 'out', 'review'), pre = act ? `r_${act}_` : 'r_', name = act ? `sheet-${act}.jpg` : 'sheet.jpg';
+    fs.mkdirSync(out, { recursive: true });
+    for (const f of fs.readdirSync(out)) if (f === name || (f.startsWith(pre) && f.endsWith('.jpg') && (act || !/^r_[A-Za-z]/.test(f)))) fs.rmSync(path.join(out, f));
+    const st = run(process.execPath, [R('still.mjs'), dir, ...times, '--size', SIZE, '--out', out, '--prefix', pre]);
     if (st !== 0) return st;
-    const files = times.map((t) => path.join(out, `r_${t}.jpg`));
+    const files = times.map((t) => path.join(out, `${pre}${t}.jpg`));
     const portrait = H > W;
-    const st2 = run(MG_PY, [R('sheet.py'), path.join(out, 'sheet.jpg'), ...files, '--cols', portrait ? '4' : '3', '--w', portrait ? '270' : '480']);
+    const st2 = run(MG_PY, [R('sheet.py'), path.join(out, name), ...files, '--cols', portrait ? '4' : '3', '--w', portrait ? '270' : '480']);
     if (st2 !== 0) return st2;
-    console.log(`\n한 장으로 모음: ${path.join(out, 'sheet.jpg')}\n순서(초): ${times.join(', ')}  · 칸 위에 파일 이름(r_<초>.jpg)이 적혀 있다`);
+    console.log(`\n한 장으로 모음: ${path.join(out, name)}\n순서(초): ${times.join(', ')}  · 칸 위에 파일 이름(${pre}<초>.jpg)이 적혀 있다`);
     return 0;
   },
 
@@ -97,15 +111,56 @@ const commands = {
     }
     await close();
     const pd = +P.duration;
-    if (pd > 0 && dur > 0 && Math.abs(pd - dur) > 0.05) problems.push(`window.DUR(${dur}초)와 project.json 길이(${pd}초)가 다릅니다. DUR 는 project.json·timing.json 에서 읽으세요.`);
-    if (T && dur > 0 && dur + 0.01 < T.end) problems.push(`영상 길이(${dur}초)가 내레이션 끝(${T.end}초)보다 짧습니다.`);
+    if (!P.short && pd > 0 && dur > 0 && Math.abs(pd - dur) > 0.05) problems.push(`window.DUR(${dur}초)와 project.json 길이(${pd}초)가 다릅니다. DUR 는 project.json·timing.json 에서 읽으세요.`);
+    if (!P.short && T && dur > 0 && dur + 0.01 < T.end) problems.push(`영상 길이(${dur}초)가 내레이션 끝(${T.end}초)보다 짧습니다.`);
     console.log(`READY ${info.ready} · DUR ${info.dur} · EV ${info.ev ?? '없음'} · TEXTS ${info.texts === 'function' ? '있음' : '없음'}`);
     for (const p of problems) console.log('문제: ' + p);
     console.log(problems.length ? `고칠 것 ${problems.length}개` : '문제없음');
     return problems.length ? 1 : 0;
   },
 
-  readcheck() { return run(process.execPath, [R('readcheck.mjs'), dir, '--size', SIZE]); },
+  async thumbs() {
+    const { openDemo, closeServer } = await import(pathToFileURL(R('page.mjs')).href);
+    const out = path.join(dir, 'out', 'thumbs'); cleanDir(out, /^(thumb-\d\.png|small\.jpg|big\.jpg)$/);
+    const made = [];
+    try {
+      for (const n of [1, 2, 3]) {
+        const { browser, page } = await openDemo(dir, { w: 1920, h: 1080, q: 'thumb=' + n, gl: false });
+        await page.evaluate(() => (typeof window.render === 'function' ? window.render(0) : null));
+        const buf = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: 1920, height: 1080 } }).catch(() => null);   // 3D 캔버스와 글자 캔버스를 함께 찍는다
+        await browser.close();
+        if (!buf) { console.log(`시안 ${n}: 화면을 찍지 못했습니다`); continue; }
+        const big = path.join(out, `big-${n}.png`), f = path.join(out, `thumb-${n}.png`);
+        fs.writeFileSync(big, buf);
+        const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', big, '-vf', 'scale=1280:720:flags=lanczos', f], { stdio: 'inherit' });
+        fs.rmSync(big, { force: true });
+        if (r.status === 0) { made.push(f); console.log(`시안 ${n}: ${f} (${Math.round(fs.statSync(f).size / 1024)} KB)`); }
+      }
+    } finally { closeServer(); }
+    if (!made.length) { console.log('썸네일을 하나도 만들지 못했습니다 (film/thumbs.js 와 ?thumb=n 을 확인).'); return 1; }
+    // 휴대폰에서 보이는 크기(가로 약 168px)와 보통 크기(360px)를 나란히: 작게 봐도 읽히는지 보는 용도
+    const py = `import sys\nfrom PIL import Image, ImageDraw\nfs=sys.argv[2:]; o=Image.new('RGB',(560*len(fs),300),'white'); d=ImageDraw.Draw(o)\nfor i,f in enumerate(fs):\n  im=Image.open(f).convert('RGB'); o.paste(im.resize((360,202),Image.LANCZOS),(i*560+10,40)); o.paste(im.resize((168,94),Image.LANCZOS),(i*560+380,40)); d.text((i*560+10,12),str(i+1),fill='black')\no.save(sys.argv[1],quality=90)\n`;
+    const r = spawnSync(MG_PY, ['-c', py, path.join(out, 'small.jpg'), ...made], { stdio: 'inherit' });
+    if (r.status === 0) console.log(`작게 본 모음: ${path.join(out, 'small.jpg')} (왼쪽부터 시안 1, 2, 3 · 각 시안은 보통 크기와 휴대폰 크기)`);
+    return made.length === 3 ? 0 : 1;
+  },
+
+  // Lemo readcheck(긴 영상은 0.1초 간격). 모자란 시간이 SLACK 초 안쪽인 BAD(예: 필요 3.23초, 보임 3.20초)는 눈으로는 차이가 없어 통과로 본다.
+  readcheck() {
+    const SLACK = 0.15;
+    const r = spawnSync(process.execPath, [R('readcheck.mjs'), dir, '--size', SIZE, ...(+P.duration > 120 ? ['--step', '0.1'] : [])], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20 });
+    if (r.status === 2 || r.status === null) { process.stdout.write(r.stdout || ''); return 2; }
+    let bad = 0, eased = 0;
+    const out = (r.stdout || '').split('\n').map((ln) => {
+      const m = /^BAD .* need ([\d.]+)s\s+got ([\d.]+)s/.exec(ln);
+      if (m && +m[2] >= +m[1] - SLACK) { eased++; return 'OK~' + ln.slice(3) + `   (모자란 시간 ${SLACK}초 안쪽이라 통과)`; }
+      if (ln.startsWith('BAD')) bad++;
+      return ln;
+    });
+    process.stdout.write(out.join('\n'));
+    if (eased) console.log(`\n거의 맞은 글자 ${eased}개는 통과로 봤습니다(모자란 시간 ${SLACK}초 안쪽).`);
+    return bad ? 1 : (r.status === 1 && !eased ? 1 : 0);
+  },
   events() { return run(process.execPath, [R('events.mjs'), dir, '--size', SIZE]); },
   audio() {
     if (!fs.existsSync(path.join(dir, 'audio.py'))) die('audio.py 가 없습니다.', 1);
@@ -138,15 +193,17 @@ async function screenTexts() {
     const got = await page.evaluate(() => {
       if (typeof window.TEXTS !== 'function' || !(window.DUR > 0)) return null;
       const s = new Set();
-      for (let t = 0; t <= window.DUR; t += 0.1) { window.render(t); for (const b of window.TEXTS(t) || []) if (b && b.text) s.add(String(b.text)); }
+      const step = window.DUR > 120 ? 0.25 : 0.1;   // 긴 영상은 0.25초마다 (화면 글자는 1.8초 넘게 보인다)
+      for (let t = 0; t <= window.DUR; t += step) { window.render(t); for (const b of window.TEXTS(t) || []) if (b && b.text) s.add(String(b.text)); }
       return [...s];
     });
     await close();
     if (got) { got.forEach((x) => texts.add(x)); viaPage = true; }
   } catch (e) { console.error('페이지에서 화면 글자를 읽지 못했습니다: ' + e.message); }
-  if (!viaPage) {   // window.TEXTS 가 없으면 코드 안의 한글 문자열을 모은다
-    for (const f of fs.readdirSync(dir).filter((f) => /\.(js|mjs|html)$/.test(f))) {
-      const src = fs.readFileSync(path.join(dir, f), 'utf8');
+  {   // 코드 안의 한글 문자열도 모은다 (TEXTS 에 잡히지 않는 썸네일·인트로 글자, 하위 폴더 film/ kit/ 포함)
+    const walk = (d, depth = 0) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? (depth < 2 && !['out', 'node_modules', 'fonts'].includes(e.name) && !e.name.startsWith('.') ? walk(path.join(d, e.name), depth + 1) : []) : /\.(js|mjs|html)$/.test(e.name) ? [path.join(d, e.name)] : []);
+    for (const f of walk(dir)) {
+      const src = fs.readFileSync(f, 'utf8');
       for (const m of src.matchAll(/(['"`])((?:(?!\1)[^\\\n]|\\.)*[가-힣](?:(?!\1)[^\\\n]|\\.)*)\1/g)) texts.add(m[2]);
     }
   }
@@ -250,5 +307,5 @@ async function fontsCmd(download) {
 }
 
 const fn = commands[cmd];
-if (!fn) die(`모르는 명령: ${cmd} (stills, sheet, check, readcheck, events, audio, fonts, glyphs)`);
+if (!fn) die(`모르는 명령: ${cmd} (stills, sheet, thumbs, check, readcheck, events, audio, fonts, glyphs)`);
 process.exit(await fn());

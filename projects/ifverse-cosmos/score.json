@@ -1,0 +1,15 @@
+{
+ "comment": "음악 분위기 구간(문장 id) — kit/score.py 참고",
+ "sections": [
+  {"from": "l1", "to": "l2", "mood": "open"},
+  {"from": "l3", "to": "l3", "mood": "wonder"},
+  {"from": "l4", "to": "l4", "mood": "space"},
+  {"from": "l5", "to": "l5", "mood": "tension"},
+  {"from": "l6", "to": "l6", "mood": "ending"}
+ ],
+ "ambience": [
+  {"from": "l1", "to": "l2", "kind": "city"},
+  {"from": "l3", "to": "l5", "kind": "space"},
+  {"from": "l6", "to": "l6", "kind": "sea"}
+ ]
+}

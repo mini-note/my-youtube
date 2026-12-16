@@ -1,0 +1,24 @@
+{"sections": [
+  {"from": "l1", "to": "l8", "mood": "open"},
+  {"from": "l9", "to": "l16", "mood": "tension"},
+  {"from": "l17", "to": "l22", "mood": "earth"},
+  {"from": "l23", "to": "l26", "mood": "tension"},
+  {"from": "l27", "to": "l31", "mood": "wonder"},
+  {"from": "l32", "to": "l38", "mood": "bright"},
+  {"from": "l39", "to": "l48", "mood": "danger"},
+  {"from": "l49", "to": "l63", "mood": "earth"},
+  {"from": "l64", "to": "l71", "mood": "sad"},
+  {"from": "l72", "to": "l80", "mood": "tension"},
+  {"from": "l81", "to": "l104", "mood": "space"},
+  {"from": "l105", "to": "l114", "mood": "ending"}
+ ],
+ "ambience": [
+  {"from": "l1", "to": "l8", "kind": "wind"},
+  {"from": "l9", "to": "l22", "kind": "city"},
+  {"from": "l23", "to": "l31", "kind": "wind"},
+  {"from": "l32", "to": "l48", "kind": "wind"},
+  {"from": "l49", "to": "l66", "kind": "quiet"},
+  {"from": "l67", "to": "l85", "kind": "wind"},
+  {"from": "l86", "to": "l104", "kind": "space"},
+  {"from": "l105", "to": "l114", "kind": "quiet"}
+ ]}

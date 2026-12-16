@@ -820,9 +820,14 @@ function renderAuto() {
   $('#auto-count').textContent = A.items.length ? `${A.items.length}개 · 대기 ${queued}` : '';
   const busy = S.autoJob?.status === 'running' || S.job?.status === 'running';
   $('#auto-run').disabled = busy || !queued;
-  const addBase = $('#auto-add').elements.namedItem('base');
-  const keep = addBase.value;
+  const addBase = $('#auto-add').elements.namedItem('base'), addVerse = $('#auto-add').elements.namedItem('verse');
+  const keep = addBase.value, keepV = addVerse.value;
   baseOptions(addBase, keep, true);
+  addVerse.replaceChildren(h('option', { value: '' }, '쇼츠 (바탕 고르기)'), ...Object.entries(A.verses || {}).map(([k, v]) =>
+    h('option', { value: k, disabled: !v.ready, title: `${v.about} · 스타일 ${v.styles.join(', ')}` }, `관측루페 ${v.name} · 10분${v.ready ? '' : ' (준비 중)'}`)));
+  addVerse.value = keepV && A.verses?.[keepV]?.ready ? keepV : '';
+  addBase.disabled = !!addVerse.value;
+  addVerse.onchange = () => { addBase.disabled = !!addVerse.value; };
   $('#auto-items').replaceChildren(...(A.items.length ? A.items.map((it) => renderItem(it, busy))
     : [h('li', { class: 'dim', style: 'list-style:none' }, '아직 주제가 없습니다. 위에 주제를 쓰고 추가하세요. 맨 위 주제부터 만듭니다.')]));
   fillAutoSettings();
@@ -852,7 +857,7 @@ function renderItem(it, busy) {
   }
   const sub = [
     it.slug ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFromAuto(it.slug); } }, `projects/${it.slug}`) : '프로젝트 아직 없음',
-    ` · 바탕 ${it.base === null || it.base === undefined ? `${S.auto.settings.base || '기본 템플릿'} (설정)` : it.base || '기본 템플릿'}`,
+    it.verse ? ` · 관측루페 ${S.auto.verses?.[it.verse]?.name || it.verse}${it.epNo ? ` ${it.epNo}` : ''} · 10분` : ` · 바탕 ${it.base === null || it.base === undefined ? `${S.auto.settings.base || '기본 템플릿'} (설정)` : it.base || '기본 템플릿'}`,
     cost ? ` · Claude 약 ${cost.toFixed(2)}달러` : '', ` · ${ago(it.updatedAt)}`,
   ];
   const detail = [];
@@ -911,7 +916,8 @@ $('#auto-add').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
   try {
-    await api('/api/auto/items', { method: 'POST', body: { topic: f.namedItem('topic').value, notes: f.namedItem('notes').value, base: f.namedItem('base').value || undefined } });
+    const verse = f.namedItem('verse').value || undefined;
+    await api('/api/auto/items', { method: 'POST', body: { topic: f.namedItem('topic').value, notes: f.namedItem('notes').value, verse, base: verse ? undefined : f.namedItem('base').value || undefined } });
     f.namedItem('topic').value = ''; f.namedItem('notes').value = '';
     toast('대기열에 추가했습니다');
   } catch (x) { toast(x.message, true); }
@@ -979,7 +985,7 @@ function renderYT() {
       h('p', {}, '처음 한 번만: Google Cloud 에서 "데스크톱 앱" OAuth 클라이언트를 만들어 넣습니다 (10~15분).'),
       h('ol', {},
         h('li', {}, link('https://console.cloud.google.com/projectcreate', 'Google Cloud 콘솔'), '에서 새 프로젝트를 만듭니다 (이름 예: my-youtube).'),
-        h('li', {}, link('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'YouTube Data API v3'), ' 를 "사용"으로 켭니다.'),
+        h('li', {}, link('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'YouTube Data API v3'), ' 를 "사용"으로 켭니다. 성과 읽기(조회·유지율·노출)를 쓰려면 ', link('https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com', 'YouTube Analytics API'), '와 ', link('https://console.cloud.google.com/apis/library/youtubereporting.googleapis.com', 'YouTube Reporting API'), '도 켭니다.'),
         h('li', {}, link('https://console.cloud.google.com/auth/overview', 'Google 인증 플랫폼'), '에서 시작하기: 앱 이름(YouTube·YT 같은 말은 넣지 않는다)·지원 이메일, 대상은 "외부". ', link('https://console.cloud.google.com/auth/branding', '브랜딩'), '에 홈페이지·개인정보처리방침·약관 주소와 승인된 도메인을 넣고 "대상 → 앱 게시". (게시하지 않고 "테스트"로 두려면 "테스트 사용자"에 내 계정을 넣어야 하고, 7일마다 다시 연결해야 합니다)'),
         h('li', {}, link('https://console.cloud.google.com/auth/clients', '클라이언트'), ' → 클라이언트 만들기 → 애플리케이션 유형 "데스크톱 앱" → 만든 뒤 JSON 을 내려받습니다.'),
         h('li', {}, '그 JSON 파일을 아래에서 고릅니다.')),
@@ -998,6 +1004,8 @@ function renderYT() {
       y.connectedAt && h('p', { class: 'dim' }, `연결한 때: ${when(new Date(y.connectedAt).toISOString())}. 연결이 끊기면(권한 취소, 비밀번호 변경 등) [다시 연결]을 누르세요.`),
       pendingNote,
       h('p', { class: 'dim' }, '자동 제작한 영상은 설정대로 비공개(또는 예약 공개)로 올라갑니다. 공개 전환은 휴대폰의 YouTube Studio 앱에서 할 수 있습니다.'),
+      y.analytics ? h('p', { class: 'dim' }, '분석 읽기: 허용됨 (성과 보고: node studio/auto/stats.mjs)')
+        : h('p', {}, '분석 읽기 권한이 없습니다. 성과(조회·유지율·노출)를 읽으려면 [다시 연결]을 누르고 "YouTube 분석" 권한에도 체크하세요.'),
       err,
       h('div', { style: 'display:flex;gap:6px' }, h('button', { class: 'btn small', onclick: ytConnect, title: 'Google 로그인을 새로 합니다' }, '다시 연결'), h('button', { class: 'btn small', onclick: async () => {
         if (!confirm('YouTube 연결을 끊을까요? (Google 에도 권한 취소를 보냅니다)')) return;

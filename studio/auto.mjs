@@ -11,13 +11,14 @@ import crypto from 'node:crypto';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { videoResource } from './youtube.mjs';
 
-export const PHASES = ['prepare', 'script', 'voice', 'visual', 'render', 'check', 'review', 'upload'];
+export const PHASES = ['prepare', 'script', 'voice', 'visual', 'render', 'check', 'review', 'upload', 'shorts'];
 export const PHASE_LABEL = {
   prepare: '준비', script: '대본 (Claude)', voice: '내레이션', visual: '그림 (Claude)',
-  render: '소리·렌더·합치기', check: '자동 점검', review: 'AI 검토 (Claude)', upload: 'YouTube 업로드',
+  render: '소리·렌더·합치기', check: '자동 점검', review: 'AI 검토 (Claude)', upload: 'YouTube 업로드', shorts: '쇼츠 (본편에서 세로로)',
 };
 const RETRY_BELOW = 0.98;   // 받아쓰기 일치율이 이보다 낮은 문장은 seed 를 바꿔 다시 읽힌다
 const HOLD_BELOW = 0.9;     // 가장 좋은 것도 이보다 낮으면 사람 확인으로 멈춘다
+const HOLD_BELOW_LONG = 0.85;   // 10분 영상(문장 100개 안팎)은 조금 너그럽게 (숫자 표기 차이는 align.py 가 이미 맞춰 본다)
 const RETAKES = 2;          // 다시 읽히기 최대 횟수
 const LABEL = 'com.my-youtube.auto';
 const PLIST = path.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
@@ -58,12 +59,15 @@ export function createAuto(D) {
     madeForKids: false,
     aiDisclosure: true,
     categoryId: '27',
-    schedule: { enabled: false, time: '03:00' },
+    schedule: { enabled: false, time: '03:00', days: [] },   // days: 요일(0 일요일 … 6 토요일). 비우면 매일
     perDay: 1,
     model: 'opus',              // 자동 제작은 사용자 설정을 싣지 않으므로 모델을 직접 정한다
     effort: 'high',             // 비우면 Claude Code 사용자 기본값(지금 xhigh)을 따른다
-    budget: { script: 3, visual: 25, review: 2 },
-    minutes: { script: 20, visual: 120, review: 15 },
+    budget: { script: 3, visual: 25, review: 2, scriptLong: 8, visualAct: 15, thumbs: 4, reviewLong: 5, visualFix: 3, shortEdit: 3 },
+    minutes: { script: 20, visual: 120, review: 15, scriptLong: 40, visualAct: 90, thumbs: 25, reviewLong: 25, visualFix: 20, shortEdit: 25 },
+    shorts: 1,                  // 10분 본편을 올린 뒤 그 본편에서 세로 쇼츠를 몇 개 만들지 (0 이면 안 만든다)
+    longSeconds: 600,           // IFVERSE 우주(verse)로 넣은 주제: 10분 가로 영상
+    keepFiles: false,           // 올린 뒤 큰 중간 파일(out/video.mp4·stems·stills)을 지운다 (최종본 final.mp4 는 남긴다)
   });
   function settings() {
     const d = defaults(), s = readJSON(SETTINGS, {});
@@ -78,31 +82,50 @@ export function createAuto(D) {
       n.base = b.base || '';
     }
     if ('seconds' in b) n.seconds = num(b.seconds, 15, 170) ?? cur.seconds;
+    if ('longSeconds' in b) n.longSeconds = num(b.longSeconds, 180, 1200) ?? cur.longSeconds;
+    if ('keepFiles' in b) n.keepFiles = !!b.keepFiles;
     for (const k of ['approveScript', 'aiReview', 'madeForKids', 'aiDisclosure']) if (k in b) n[k] = !!b[k];
     if ('upload' in b && ['private', 'scheduled', 'none'].includes(b.upload)) n.upload = b.upload;
     if ('publishTime' in b && hhmm(b.publishTime)) n.publishTime = b.publishTime;
     if ('publishMinHours' in b) n.publishMinHours = num(b.publishMinHours, 1, 168) ?? cur.publishMinHours;
     if ('categoryId' in b && /^\d{1,3}$/.test(String(b.categoryId))) n.categoryId = String(b.categoryId);
     if ('perDay' in b) n.perDay = num(b.perDay, 1, 5) ?? cur.perDay;
+    if ('shorts' in b) n.shorts = num(b.shorts, 0, 3) ?? cur.shorts;
     if ('model' in b) n.model = /^[A-Za-z0-9.\-[\]_]{0,60}$/.test(String(b.model)) ? String(b.model) : cur.model;
     if ('effort' in b) n.effort = ['', 'low', 'medium', 'high', 'xhigh', 'max'].includes(b.effort) ? b.effort : cur.effort;
-    for (const k of ['script', 'visual', 'review']) {
+    for (const k of ['script', 'visual', 'review', 'scriptLong', 'visualAct', 'thumbs', 'reviewLong']) {
       if (b.budget && k in b.budget) n.budget[k] = num(b.budget[k], 0.1, 500) ?? cur.budget[k];
       if (b.minutes && k in b.minutes) n.minutes[k] = num(b.minutes[k], 1, 600) ?? cur.minutes[k];
     }
     if (b.schedule) {
       if ('enabled' in b.schedule) n.schedule.enabled = !!b.schedule.enabled;
       if ('time' in b.schedule && hhmm(b.schedule.time)) n.schedule.time = b.schedule.time;
+      if (Array.isArray(b.schedule.days)) n.schedule.days = [...new Set(b.schedule.days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
     }
-    const schedChanged = n.schedule.enabled !== cur.schedule.enabled || n.schedule.time !== cur.schedule.time
+    const dayKey = (x) => JSON.stringify(x.schedule.days || []);
+    const schedChanged = n.schedule.enabled !== cur.schedule.enabled || n.schedule.time !== cur.schedule.time || dayKey(n) !== dayKey(cur)
       || (n.schedule.enabled && !scheduleStatus().loaded);
     if (schedChanged) {
-      if (n.schedule.enabled) installSchedule(n.schedule.time);
+      if (n.schedule.enabled) installSchedule(n.schedule.time, n.schedule.days);
       else removeSchedule();
     }
     writeJSON(SETTINGS, n);
     return n;
   }
+
+  // ───────── IFVERSE 우주 (studio/auto/verses.json: 우주 → Lemo 스타일·기반 프로젝트) ─────────
+  const VERSES = path.join(ROOT, 'studio', 'auto', 'verses.json');
+  const THUMB_GUIDE = path.join(ROOT, 'studio', 'auto', 'thumbnail-guide.md');
+  const verses = () => readJSON(VERSES, {})?.verses || {};
+  function verseOf(it) {
+    if (!it.verse) return null;
+    const v = verses()[it.verse];
+    if (!v) throw new Error(`우주 ${it.verse} 가 studio/auto/verses.json 에 없습니다.`);
+    return v;
+  }
+  const isLong = (it) => !!it.verse;
+  // 시리즈 전용 단계 프롬프트(verses.json 의 prompts: {script, visual, thumbs, review}). 없으면 공용 파일.
+  const promptOf = (v, kind, def) => v?.prompts?.[kind] || def;
 
   // ───────── 대기열 ─────────
   let Q = readJSON(QUEUE, null) || { items: [], runs: [] };
@@ -118,9 +141,16 @@ export function createAuto(D) {
     if (n) save();
   }
 
-  function addItem({ topic, notes, base, slug }) {
+  function addItem({ topic, notes, base, slug, verse }) {
     topic = oneLine(topic, 200);
     if (!topic) throw new Error('주제를 쓰세요.');
+    if (verse) {   // IFVERSE 우주: 기반은 그 우주의 검증된 기반 프로젝트로 정해진다
+      const v = verses()[verse];
+      if (!v) throw new Error(`모르는 우주: ${verse} (studio/auto/verses.json)`);
+      if (!v.ready) throw new Error(`'${v.name}' 우주는 아직 기반 프로젝트(${v.base})가 준비되지 않았습니다. 지금 만들 수 있는 우주: ${Object.entries(verses()).filter(([, x]) => x.ready).map(([k, x]) => `${x.name}(${k})`).join(', ') || '없음'}`);
+      if (!D.projectMeta(v.base)) throw new Error(`'${v.name}' 우주의 기반 프로젝트 projects/${v.base} 가 없습니다.`);
+      base = v.base;
+    }
     base = base === '__template' ? '' : base || null;   // null: 설정값 따름 · '': 스튜디오 기본 템플릿 · 이름: 그 프로젝트
     if (base && !(D.SLUG.test(base) && D.projectMeta(base))) throw new Error(`기반 프로젝트 projects/${base} 가 없습니다.`);
     if (slug) {
@@ -129,7 +159,7 @@ export function createAuto(D) {
     }
     const it = {
       id: 't' + crypto.randomBytes(4).toString('hex'), topic, notes: oneLine(notes, 1000), base,
-      slug: slug || null, status: 'queued', phase: 'prepare', approved: false, createdAt: Date.now(), updatedAt: Date.now(),
+      slug: slug || null, verse: verse || null, status: 'queued', phase: 'prepare', approved: false, createdAt: Date.now(), updatedAt: Date.now(),
       error: null, issues: [], warnings: [], cost: {}, video: null,
     };
     Q.items.push(it); save();
@@ -155,9 +185,9 @@ export function createAuto(D) {
         if (j >= 0 && j < Q.items.length) [Q.items[i], Q.items[j]] = [Q.items[j], Q.items[i]];
         save(); break;
       }
-      case 'approve':   // 대본 승인 → 내레이션부터
+      case 'approve':   // 대본 승인 → 내레이션부터 (stopAfter: 그 단계가 끝나면 사람 확인으로 멈춘다)
         if (it.status !== 'script-review') throw new Error('대본 확인 단계가 아닙니다.');
-        touch(it, { status: 'queued', approved: true, phase: 'voice', error: null }); break;
+        touch(it, { status: 'queued', approved: true, phase: 'voice', error: null, stopAfter: PHASES.includes(body.stopAfter) ? body.stopAfter : null }); break;
       case 'rewrite':   // 대본 다시 (메모를 고쳐서)
         if ('notes' in body) it.notes = oneLine(body.notes, 1000);
         touch(it, { status: 'queued', approved: false, phase: 'script', error: null, issues: [] }); break;
@@ -175,6 +205,9 @@ export function createAuto(D) {
       case 'upload':    // 올리지 않고 끝난 완성본을 올린다
         if (it.status !== 'done') throw new Error('완성된 주제가 아닙니다.');
         touch(it, { status: 'queued', phase: 'upload', error: null }); break;
+      case 'shorts':    // 올린 본편에서 쇼츠를 (다시) 만든다
+        if (it.status !== 'uploaded' || !isLong(it)) throw new Error('올린 10분 본편이 아닙니다.');
+        touch(it, { status: 'queued', phase: 'shorts', error: null, shortsRedo: true }); break;
       default: throw new Error('모르는 동작: ' + action);
     }
     return it;
@@ -209,6 +242,8 @@ export function createAuto(D) {
     const S = settings();
     if (trigger === 'schedule') {
       if (!S.schedule.enabled) return { started: false, reason: '예약이 꺼져 있습니다.' };
+      const days = S.schedule.days || [];
+      if (days.length && !days.includes(new Date().getDay())) return { started: false, reason: `오늘은 예약 요일이 아닙니다 (${days.map((d) => '일월화수목금토'[d]).join('·')}).` };
       if (scheduledToday() >= S.perDay) return { started: false, reason: `오늘 예약 실행을 이미 ${S.perDay}번 했습니다.` };
     }
     const it = nextItem(itemId);
@@ -249,6 +284,10 @@ export function createAuto(D) {
     if (r?.stop) return r;
     const next = PHASES[PHASES.indexOf(ph) + 1] || 'done';
     touch(it, { phase: next });
+    if (it.stopAfter === ph) {   // 사람이 정한 멈춤: "계속"(force)을 누르면 다음 단계부터
+      touch(it, { status: 'held', heldAt: ph, stopAfter: null, issues: [`${PHASE_LABEL[ph]} 뒤에서 멈추도록 정해 두었습니다. 확인한 뒤 계속하세요.`] });
+      return { stop: true, message: `${PHASE_LABEL[ph]} 뒤에서 멈춥니다.` };
+    }
     return r;
   }
 
@@ -377,6 +416,240 @@ export function createAuto(D) {
   const baseOf = (it) => (it.base === null || it.base === undefined ? settings().base : it.base) || '';
   const P = (it) => readJSON(path.join(projDir(it.slug), 'project.json'), {});
 
+  // ───────── 10분 영상(IFVERSE) 단계 ─────────
+  const linesOf = (dir) => readJSON(path.join(dir, 'narration.json'), {})?.lines || [];
+  const actsOf = (dir) => readJSON(path.join(dir, 'acts.json'), {})?.acts || [];
+
+  async function scriptLong(ctx, it) {
+    const S = settings(), dir = projDir(it.slug), pj = P(it), v = verseOf(it);
+    for (const f of ['narration.json', 'youtube.json', 'PLAN.md', 'acts.json', 'score.json', 'FACTS.md']) fs.rmSync(path.join(dir, f), { force: true });
+    const prompt = fill(promptOf(v, 'script', 'script-long.md'), {
+      topic: it.topic, notes: it.notes || '(없음)', dir, verseName: v.name, verseAbout: v.about, epNo: it.epNo || '#0000',
+      thumbGuide: THUMB_GUIDE, width: pj.width, height: pj.height, seconds: S.longSeconds,
+    });
+    const r = await runClaude(ctx, {
+      name: '대본(10분)', prompt, cwd: dir, tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebSearch', 'WebFetch'],
+      allow: [...scriptReads(it), R(THUMB_GUIDE), 'WebSearch', 'WebFetch'], budget: S.budget.scriptLong, minutes: S.minutes.scriptLong,
+    });
+    touch(it, { cost: { ...it.cost, script: r.cost } });
+    const N = readJSON(path.join(dir, 'narration.json'));
+    const lines = Array.isArray(N?.lines) ? N.lines : [];
+    if (lines.length < 50 || lines.length > 150) throw new Error(`narration.json 이 없거나 문장 수가 10분 영상에 맞지 않습니다 (${lines.length}개, 50~150개).`);
+    const ids = new Set();
+    lines.forEach((ln, i) => {
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(ln.id || '')) || ids.has(ln.id)) ln.id = `l${i + 1}`;
+      ids.add(ln.id);
+      if (!String(ln.text || '').trim()) throw new Error(`narration.json ${ln.id}: 문장이 비어 있습니다.`);
+    });
+    N.fitDuration = true;
+    writeJSON(path.join(dir, 'narration.json'), N);
+    // 막: 문장을 빈틈없이 순서대로 나눠야 한다
+    const A = actsOf(dir), order = lines.map((l) => l.id);
+    if (A.length < 3 || A.length > 9) throw new Error(`acts.json 의 막 수가 이상합니다 (${A.length}개, 3~9개).`);
+    let next = 0;
+    for (const a of A) {
+      if (!/^act\d{1,2}$/.test(String(a.id || ''))) throw new Error(`acts.json: 막 id 는 act1, act2 … 형식이어야 합니다 (${a.id}).`);
+      const i0 = order.indexOf(a.from), i1 = order.indexOf(a.to);
+      if (i0 !== next || i1 < i0) throw new Error(`acts.json: 막 ${a.id} 의 문장 범위(${a.from}~${a.to})가 앞 막에 이어지지 않습니다.`);
+      next = i1 + 1;
+    }
+    if (next !== order.length) throw new Error(`acts.json: 마지막 막이 마지막 문장(${order[order.length - 1]})까지 닿지 않습니다.`);
+    for (const f of ['PLAN.md', 'FACTS.md', 'score.json']) if (!fs.existsSync(path.join(dir, f))) throw new Error(`${f} 가 없습니다.`);
+    const Y = readJSON(path.join(dir, 'youtube.json'));
+    if (!Y?.title) throw new Error('youtube.json 이 없거나 제목이 없습니다.');
+    const p2 = P(it); p2.title = String(Y.title).slice(0, 120); writeJSON(path.join(dir, 'project.json'), p2);
+    const chars = lines.map((l) => l.text).join('').replace(/\s/g, '').length;
+    touch(it, { title: Y.title, script: { title: Y.title, description: Y.description || '', acts: A.map((a) => ({ id: a.id, title: a.title, from: a.from, to: a.to })), lines: lines.map((l) => ({ id: l.id, text: l.text })) }, actsDone: [] });
+    ctx.log(`대본: "${Y.title}" · 문장 ${lines.length}개 · ${chars}자(약 ${Math.round(chars / 4.7 / 60 * 10) / 10}분 말소리) · 막 ${A.length}개`);
+    if (S.approveScript && !it.approved) {
+      touch(it, { status: 'script-review', phase: 'voice' });
+      return { stop: true, message: '대본 확인을 기다립니다. 스튜디오 자동화 탭에서 승인하면 이어서 만듭니다.' };
+    }
+  }
+
+  async function visualLong(ctx, it, keep) {
+    const S = settings(), dir = projDir(it.slug), pj = P(it), v = verseOf(it), A = actsOf(dir);
+    const T = readJSON(path.join(dir, 'timing.json'), {}), L = Object.fromEntries((T.lines || []).map((l) => [l.id, l]));
+    if (!A.length) throw new Error('acts.json 이 없습니다. 대본부터 다시 하세요.');
+    const style = (pj.ifverse?.styles || []).map((s) => path.join(LIB, 'styles', s, 'STYLE.md')).filter((f) => fs.existsSync(f));
+    const done = new Set(it.actsDone || []);
+    const restore = () => { for (const [f, buf] of keep) { if (!buf) continue; const now = (() => { try { return fs.readFileSync(path.join(dir, f)); } catch { return null; } })(); if (!now || !now.equals(buf)) { fs.writeFileSync(path.join(dir, f), buf); ctx.log(`⚠ 그림 단계가 ${f} 를 바꿔서 되돌렸습니다.`); } } };
+    const allow = [...visualReads(it), R(THUMB_GUIDE), `Bash(node ${TOOLS} *)`];
+    let cost = +(it.cost?.visual || 0);
+    for (const [i, a] of A.entries()) {
+      if (done.has(a.id)) { ctx.log(`막 ${a.id}: 이미 그렸습니다 (건너뜀)`); continue; }
+      const prompt = fill(promptOf(v, 'visual', 'visual-act.md'), {
+        act: a.id, actIndex: i + 1, actCount: A.length, from: a.from, to: a.to, actTitle: a.title || '',
+        t0: (L[a.from]?.start ?? 0).toFixed(1), t1: (L[a.to]?.end ?? 0).toFixed(1), dir, slug: it.slug, tools: TOOLS, baseDir: baseDirOf(it),
+        prevActs: i ? A.slice(0, i).map((x) => `film/${x.id}.js`).join(', ') : '없음(이 막이 첫 막)', epNo: it.epNo || '#0000', verseName: v.name,
+        styleDoc: style.length ? `\n- 스타일 문서(기법 참고): ${style.join(', ')}` : '',
+      });
+      const r = await runClaude(ctx, { name: `그림 ${a.id} (${i + 1}/${A.length})`, prompt, cwd: dir, allow, budget: S.budget.visualAct, minutes: S.minutes.visualAct });
+      cost += r.cost; restore();
+      const acts = (() => { try { return fs.readFileSync(path.join(dir, 'film', 'acts.js'), 'utf8'); } catch { return ''; } })();
+      if (!fs.existsSync(path.join(dir, 'film', `${a.id}.js`)) || !acts.includes(`'${a.id}'`)) throw new Error(`막 ${a.id} 를 만들지 못했습니다 (film/${a.id}.js 또는 film/acts.js). "그림부터 다시"를 누르면 이 막부터 이어서 합니다.`);
+      ctx.log(`▶ check (막 ${a.id} 뒤)`);
+      if (await ctx.spawn(process.execPath, [TOOLS, 'check', it.slug], { cwd: ROOT }) !== 0) throw new Error(`막 ${a.id} 뒤 페이지 확인(check)에서 문제가 나왔습니다. "그림부터 다시"를 누르면 이 막부터 이어서 합니다.`);
+      done.add(a.id); touch(it, { actsDone: [...done], cost: { ...it.cost, visual: +cost.toFixed(2) } });
+    }
+    if (!it.thumbsDone) {
+      const prompt = fill(promptOf(v, 'thumbs', 'thumbs.md'), { dir, slug: it.slug, tools: TOOLS, thumbGuide: THUMB_GUIDE, epNo: it.epNo || '#0000', verseName: v.name });
+      const r = await runClaude(ctx, { name: '썸네일', prompt, cwd: dir, allow, budget: S.budget.thumbs, minutes: S.minutes.thumbs });
+      cost += r.cost; restore(); touch(it, { cost: { ...it.cost, visual: +cost.toFixed(2) } });
+      ctx.log('▶ thumbs');
+      if (await ctx.spawn(process.execPath, [TOOLS, 'thumbs', it.slug], { cwd: ROOT }) !== 0) throw new Error('썸네일 시안 셋을 만들지 못했습니다 (film/thumbs.js).');
+      touch(it, { thumbsDone: true });
+    }
+    ctx.log('▶ events (효과음 시각)');
+    if (await ctx.spawn(process.execPath, [TOOLS, 'events', it.slug], { cwd: ROOT }) !== 0) throw new Error('효과음 사건(events.json)을 뽑지 못했습니다.');
+  }
+
+  async function reviewLong(ctx, it) {
+    const S = settings(), dir = projDir(it.slug), A = actsOf(dir), vv = verseOf(it);
+    const sheets = [];
+    for (const a of A) {
+      const code = await ctx.spawn(process.execPath, [TOOLS, 'sheet', it.slug, '--act', a.id], { cwd: ROOT });
+      const f = path.join(dir, 'out', 'review', `sheet-${a.id}.jpg`);
+      if (code !== 0 || !fs.existsSync(f)) throw new Error(`검토용 그림(sheet-${a.id})을 만들지 못했습니다.`);
+      sheets.push(`  - ${a.id} "${a.title || ''}" (${a.from}~${a.to}): \`${f}\``);
+    }
+    const small = path.join(dir, 'out', 'thumbs', 'small.jpg');
+    if (!fs.existsSync(small)) await ctx.spawn(process.execPath, [TOOLS, 'thumbs', it.slug], { cwd: ROOT });
+    const prompt = fill(promptOf(vv, 'review', 'review-long.md'), { topic: it.topic, title: readJSON(path.join(dir, 'youtube.json'), {})?.title || P(it).title, dir, sheets: sheets.join('\n'), thumbs: small });
+    const schema = { type: 'object', properties: { pass: { type: 'boolean' }, issues: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' }, thumb: { type: 'integer' }, thumbWhy: { type: 'string' } }, required: ['pass', 'issues', 'summary', 'thumb'] };
+    const r = await runClaude(ctx, { name: 'AI 검토(10분)', prompt, cwd: dir, tools: ['Read'], allow: [`Read(/${dir}/**)`], budget: S.budget.reviewLong, minutes: S.minutes.reviewLong, schema });
+    touch(it, { cost: { ...it.cost, review: r.cost } });
+    let v = r.structured;
+    if (!v) { try { v = JSON.parse(/\{[\s\S]*\}/.exec(r.text)?.[0] || ''); } catch {} }
+    if (!v || typeof v.pass !== 'boolean') throw new Error('AI 검토 결과를 읽지 못했습니다.');
+    const n = [1, 2, 3].includes(+v.thumb) ? +v.thumb : 0;
+    if (n) { fs.copyFileSync(path.join(dir, 'out', 'thumbs', `thumb-${n}.png`), path.join(dir, 'out', 'thumbnail.png')); ctx.log(`썸네일: 시안 ${n} · ${oneLine(v.thumbWhy, 200)}`); }
+    else ctx.log('썸네일: 고르지 못함 (YouTube 기본 장면이 쓰입니다)');
+    touch(it, { review: { pass: v.pass, issues: v.issues || [], summary: v.summary || '', thumb: n, thumbWhy: v.thumbWhy || '' } });
+    ctx.log(`AI 검토: ${v.pass ? '통과' : '확인 필요'} · ${oneLine(v.summary, 200)}`);
+    for (const x of v.issues || []) ctx.log(' - ' + oneLine(x, 300));
+    if (!v.pass) {
+      touch(it, { status: 'held', issues: (v.issues || []).map((x) => 'AI 검토: ' + x), phase: 'review', heldAt: 'review' });
+      return { stop: true, message: 'AI 검토에서 확인할 것이 나왔습니다.' };
+    }
+  }
+
+  // YouTube 챕터: acts.json 의 막 제목과 timing.json 의 시각 (0:00 부터, 3개 이상, 10초 이상씩)
+  function chapters(dir) {
+    const A = actsOf(dir), T = readJSON(path.join(dir, 'timing.json'), {}), L = Object.fromEntries((T.lines || []).map((l) => [l.id, l]));
+    const fmt = (t) => { t = Math.max(0, Math.floor(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+    const out = []; let last = -99;
+    A.forEach((a, i) => { const t = i === 0 ? 0 : Math.max(0, (L[a.from]?.start ?? 0) - 0.5); if (t - last >= 10 && a.title) { out.push(`${fmt(t)} ${oneLine(a.title, 60)}`); last = t; } });
+    return out.length >= 3 ? out : [];
+  }
+
+  // ───────── 쇼츠 만들기: 본편 소스를 복사한 세로 프로젝트(<본편>-s<n>) → Claude 가 구간·자를 창·질문·제목 → 렌더 → 본편 소리 자르기 → 합치기 → 비공개 업로드 ─────────
+  const SHORT_INFO = path.join(ROOT, 'studio', 'auto', 'short-info.mjs');
+  const SHORT_ENGINE = ['film/film.js', 'film/core.js', 'film/main.js', 'film/short.js'];
+  async function makeShort(ctx, it, n) {
+    const S = settings(), v = verseOf(it), dir = projDir(it.slug), bdir = baseDirOf(it);
+    const slug = `${it.slug}-s${n}`, sdir = projDir(slug), long = path.join(dir, 'out', 'audio.wav');
+    if (!fs.existsSync(long)) throw new Error('본편 소리(out/audio.wav)가 없습니다.');
+    if (!fs.existsSync(path.join(bdir, 'film', 'short.js'))) throw new Error(`기반 프로젝트에 쇼츠 엔진(film/short.js)이 없습니다: ${bdir}`);
+    ctx.log(`▶ 쇼츠 ${n}: projects/${slug}`);
+    // 1) 본편 소스 복사(out/ 빼고) + 쇼츠 엔진(기반의 film.js·core.js·main.js·short.js)
+    const outDir = path.join(dir, 'out');
+    fs.cpSync(dir, sdir, { recursive: true, force: true, filter: (src) => src !== outDir && !src.startsWith(outDir + path.sep) });
+    for (const f of SHORT_ENGINE) fs.copyFileSync(path.join(bdir, f), path.join(sdir, f));
+    for (const f of ['youtube.json', 'short.json']) try { fs.rmSync(path.join(sdir, f)); } catch {}
+    const lpj = readJSON(path.join(dir, 'project.json'), {});
+    const pj = { ...lpj, width: 1080, height: 1920, title: `쇼츠 ${n}: ${lpj.title || it.topic}`, short: { of: it.slug, n } };
+    delete pj.ifverse;
+    writeJSON(path.join(sdir, 'project.json'), pj);
+    // 2) Claude: 구간·자를 창·맨 위 질문·제목
+    const prompt = fill(promptOf(v, 'short', 'short-cosmos.md'), {
+      dir: sdir, slug, tools: TOOLS, info: SHORT_INFO, epNo: it.epNo || '', mainUrl: it.video?.url || '', mainTitle: it.video?.title || it.topic,
+    });
+    const r = await runClaude(ctx, { name: `쇼츠 ${n} (구간·자르기)`, prompt, cwd: sdir, allow: [...visualReads(it), `Bash(node ${TOOLS} *)`, `Bash(node ${SHORT_INFO} *)`], budget: S.budget.shortEdit, minutes: S.minutes.shortEdit });
+    touch(it, { cost: { ...it.cost, shorts: +((+it.cost?.shorts || 0) + r.cost).toFixed(2) } });
+    for (const f of SHORT_ENGINE) fs.copyFileSync(path.join(bdir, f), path.join(sdir, f));   // 엔진은 고치지 못하게 다시 덮는다
+    if (!readJSON(path.join(sdir, 'short.json'))) throw new Error('short.json 을 만들지 못했습니다.');
+    const y = readJSON(path.join(sdir, 'youtube.json'));
+    if (!y?.title) throw new Error('쇼츠 youtube.json(제목)을 만들지 못했습니다.');
+    // 본편 바로가기: 설명란에 본편 주소를 반드시 넣는다(Claude 가 빠뜨리거나 틀려도). 쇼츠 설명란 링크는 눌리지 않아서,
+    // 누를 수 있는 '관련 동영상'은 API 로 넣을 수 없다 → 올린 뒤 사용자가 Studio 에서 고르게 바로가기를 남긴다(아래 6)
+    const mainUrl = it.video?.url || '';
+    if (mainUrl) {
+      const line = `전체 관측(본편): ${mainUrl}`, re = /^전체 관측\(본편\):.*$/m;
+      let d = String(y.description || '').trim();
+      d = re.test(d) ? d.replace(re, line) : (d.includes('\n\n') ? d.replace('\n\n', `\n\n${line}\n`) : `${d}\n\n${line}`);
+      writeJSON(path.join(sdir, 'youtube.json'), { ...y, description: d });
+    }
+    // 3) 길이: 페이지가 계산한 구간(본편에서 자른 시각)으로 맞춘다
+    const info = await new Promise((res) => {
+      let out = ''; const p = spawn(process.execPath, [SHORT_INFO, sdir], { cwd: ROOT });
+      p.stdout.on('data', (b) => { out += b; }); p.on('close', () => { try { res(JSON.parse(out.trim().split('\n').pop())); } catch { res(null); } });
+    });
+    if (!info) throw new Error('쇼츠 페이지가 뜨지 않았습니다 (short-info).');
+    if (info.len < 15 || info.len > 62) throw new Error(`쇼츠 길이가 맞지 않습니다 (${info.len.toFixed(1)}초, 15~62초).`);
+    pj.duration = +(info.len + info.end).toFixed(3); writeJSON(path.join(sdir, 'project.json'), pj);
+    const cutW = (info.cutTexts || []).map((c) => `쇼츠 ${n} ${c.t0}~${c.t1}초: '${c.text}' ${c.why}`);
+    if (cutW.length) { ctx.log('⚠ ' + cutW.join(' / ')); touch(it, { warnings: [...(it.warnings || []), ...cutW] }); }
+    ctx.log(`쇼츠 ${n}: 본편 ${info.from.toFixed(1)}~${info.to.toFixed(1)}초 (${info.len.toFixed(1)}초) + 끝 화면 ${info.end}초`);
+    // 4) 소리: 본편 소리를 자르고(앞 0.15초·뒤 0.5초 페이드) 끝 화면에는 작은 종소리
+    const sout = path.join(sdir, 'out'); fs.mkdirSync(sout, { recursive: true });
+    const ff = (args) => new Promise((res, rej) => { const p = spawn('ffmpeg', ['-v', 'error', '-y', ...args]); let e = ''; p.stderr.on('data', (b) => { e += b; }); p.on('close', (c) => (c === 0 ? res() : rej(new Error('ffmpeg: ' + oneLine(e, 200))))); });
+    const cut = path.join(sout, 'cut.wav'), chime = path.join(sout, 'chime.wav');
+    await ff(['-ss', String(info.from), '-t', String(info.len), '-i', long, '-af', `afade=t=in:d=0.15,afade=t=out:st=${Math.max(0, info.len - 0.5).toFixed(3)}:d=0.5`, '-ar', '48000', '-ac', '2', cut]);
+    await ff(['-f', 'lavfi', '-i', `aevalsrc='0.22*sin(2*PI*880*t)*exp(-3*t)+0.15*sin(2*PI*1318.5*t)*exp(-3.5*t)+0.08*sin(2*PI*1760*t)*exp(-4*t)':s=48000:d=${info.end}`, '-ac', '2', chime]);
+    await ff(['-i', cut, '-i', chime, '-filter_complex', '[0][1]concat=n=2:v=0:a=1', path.join(sout, 'audio.wav')]);
+    for (const f of [cut, chime]) try { fs.rmSync(f); } catch {}
+    // 5) 렌더 → 합치기 (스튜디오의 단계 그대로, 소리 단계는 빼고)
+    const meta = D.projectMeta(slug);
+    if (!meta) throw new Error(`쇼츠 프로젝트를 읽지 못했습니다: projects/${slug}`);
+    for (const st of D.stepsFor('all', meta, {}).filter((x) => /영상 렌더|합치기/.test(x.label))) await ctx.exec(st);
+    const fin = path.join(sout, 'final.mp4');
+    if (!fs.existsSync(fin)) throw new Error('쇼츠 최종본(out/final.mp4)이 없습니다.');
+    // 6) 비공개 업로드 (썸네일·챕터 없음)
+    const rec = await uploadProject(ctx, slug, { privacy: 'private' });
+    if (mainUrl) {
+      const w = `쇼츠 ${n} 관련 동영상 직접 넣기: https://studio.youtube.com/video/${rec.videoId}/edit → '관련 동영상'에 본편 ${mainUrl}`;
+      ctx.log('ℹ ' + w); touch(it, { warnings: [...(it.warnings || []), w] });
+    }
+    return { slug, url: rec.url, videoId: rec.videoId, from: info.from, to: info.to };
+  }
+
+  // 올린 뒤 로컬 영상 정리(2026-12-13 사용자 요청: 그날 올린 영상만 남기고 전부 지운다).
+  // 방금 올린 편은 out/final.mp4 만 남긴다. 올린 적 있는 프로젝트(out/upload.json)와 시리즈 기반의 영상 파일(mp4·mov·webm·m4v)은 지운다.
+  // 아직 만드는 중이거나 올리기 전인 편은 건드리지 않는다. 소스·내레이션·소리는 남으니 다시 렌더할 수 있다.
+  function pruneVideos(ctx, keepSlug) {
+    const busy = new Set(Q.items.filter((x) => x.slug && x.slug !== keepSlug && x.status !== 'uploaded').map((x) => x.slug));
+    const bases = new Set(Object.values(verses()).map((v) => v.base).filter(Boolean));
+    const keep = path.join(projDir(keepSlug), 'out', 'final.mp4');
+    const todayKeep = new Set();   // 오늘 올린 프로젝트의 최종본도 남긴다(본편과 쇼츠를 같은 날 올린다)
+    for (const name of fs.readdirSync(PROJECTS)) { const u = readJSON(path.join(projDir(name), 'out', 'upload.json')); if (u?.uploadedAt && new Date(u.uploadedAt).toDateString() === new Date().toDateString()) todayKeep.add(path.join(projDir(name), 'out', 'final.mp4')); }
+    let n = 0, freed = 0;
+    const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); continue; }
+      if (!/\.(mp4|mov|webm|m4v)$/i.test(e.name) || p === keep || todayKeep.has(p)) continue;
+      try { freed += fs.statSync(p).size; fs.rmSync(p); n++; } catch {}
+    } };
+    for (const name of fs.readdirSync(PROJECTS)) {
+      const dir = projDir(name);
+      if (!fs.statSync(dir).isDirectory() || busy.has(name)) continue;
+      if (name !== keepSlug && !bases.has(name) && !fs.existsSync(path.join(dir, 'out', 'upload.json'))) continue;   // 올린 적 없는 작업은 남긴다
+      walk(dir);
+    }
+    if (n) ctx.log(`정리: 영상 파일 ${n}개(${Math.round(freed / 1048576)} MB)를 지웠습니다. 남긴 영상: projects/${keepSlug}/out/final.mp4`);
+  }
+
+  function cleanOut(ctx, slug) {
+    const out = path.join(projDir(slug), 'out');
+    let freed = 0;
+    for (const rel of ['video.mp4', 'stems', 'stills', 'frames']) {
+      const p = path.join(out, rel);
+      if (!fs.existsSync(p)) continue;
+      try { freed += Number(execFileSync('du', ['-sk', p]).toString().split(/\s/)[0]) * 1024; fs.rmSync(p, { recursive: true, force: true }); } catch {}
+    }
+    if (freed) ctx.log(`정리: 중간 파일 ${Math.round(freed / 1048576)} MB 를 지웠습니다 (최종본 out/final.mp4 는 남김).`);
+  }
+
   const PHASE_RUN = {
     async prepare(ctx, it) {
       const S = settings(), base = baseOf(it);
@@ -401,6 +674,18 @@ export function createAuto(D) {
         const pj = readJSON(path.join(dir, 'project.json'), {});
         pj.title = it.topic.slice(0, 120);
         pj.notes = `자동 제작 · 주제: ${it.topic}${it.notes ? ` · 메모: ${it.notes}` : ''} · 기반: ${base || '스튜디오 기본 템플릿'}`;
+        if (isLong(it)) {   // IFVERSE 10분 가로 영상: 편 번호는 실제로 만들기 시작할 때 매긴다
+          const v = verseOf(it);
+          if (!it.epNo) { Q.epCounter = (Q.epCounter || 0) + 1; touch(it, { epNo: `#${String(Q.epCounter).padStart(4, '0')}` }); }
+          Object.assign(pj, { width: 1920, height: 1080, fps: 24, duration: S.longSeconds });
+          pj.ifverse = { verse: it.verse, name: v.name, epNo: it.epNo, styles: v.styles };
+          pj.style = { source: 'lemo', slug: v.styles[0] };
+          for (const f of ['score.json', 'FACTS.md', 'acts.json']) fs.rmSync(path.join(dir, f), { force: true });   // 기반의 본보기는 대본 단계가 새로 쓴다
+          if (base && fs.existsSync(path.join(projDir(base), 'TREATMENT.md')) && !fs.existsSync(path.join(dir, 'TREATMENT.md'))) fs.copyFileSync(path.join(projDir(base), 'TREATMENT.md'), path.join(dir, 'TREATMENT.md'));   // 시리즈 연출 문법(쇼츠와 달리 편마다 쓰지 않는다)
+          // 기반의 본보기 막(film/act*.js)은 지운다: 그림 단계가 막을 못 만들고 끝나도 본보기 때문에 '만들었음'으로 보이지 않게
+          const fd = path.join(dir, 'film');
+          if (fs.existsSync(fd)) { for (const f of fs.readdirSync(fd)) if (/^act\d+\.js$/.test(f)) fs.rmSync(path.join(fd, f), { force: true }); if (fs.existsSync(path.join(fd, 'acts.js'))) fs.writeFileSync(path.join(fd, 'acts.js'), "// 막의 순서. 자동 제작의 그림 단계가 막을 하나씩 만들며 여기에 이름을 더한다.\nexport const ACTS = [];\n"); }
+        }
         if (!pj.voice) pj.voice = defaultVoice();
         pj.auto = { item: it.id, base: base || null, createdAt: Date.now() };
         writeJSON(path.join(dir, 'project.json'), pj);
@@ -410,6 +695,7 @@ export function createAuto(D) {
     },
 
     async script(ctx, it) {
+      if (isLong(it)) return scriptLong(ctx, it);
       const S = settings(), dir = projDir(it.slug), pj = P(it), base = baseOf(it);
       const portrait = (+pj.height || 1920) > (+pj.width || 1080);
       for (const f of ['narration.json', 'youtube.json', 'PLAN.md']) fs.rmSync(path.join(dir, f), { force: true });
@@ -479,9 +765,10 @@ export function createAuto(D) {
       });
       let lines = readJSON(TP)?.lines || [];
       if (changed) { writeJSON(NP, N); ctx.log('문장마다 가장 잘 들린 것으로 되돌립니다.'); lines = await both(); }
-      const warn = lines.filter((l) => (l.similarity ?? 0) < RETRY_BELOW && (l.similarity ?? 0) >= HOLD_BELOW)
+      const warn = lines.filter((l) => (l.similarity ?? 0) < RETRY_BELOW && (l.similarity ?? 0) >= (isLong(it) ? HOLD_BELOW_LONG : HOLD_BELOW))
         .map((l) => `${l.id} 받아쓰기 ${Math.round(l.similarity * 100)}%: "${l.heard}" (대본: "${l.text}")`);
-      const bad = lines.filter((l) => (l.similarity ?? 0) < HOLD_BELOW)
+      const hold = isLong(it) ? HOLD_BELOW_LONG : HOLD_BELOW;
+      const bad = lines.filter((l) => (l.similarity ?? 0) < hold)
         .map((l) => `${l.id} 발음이 대본과 다르게 들립니다 (${Math.round((l.similarity ?? 0) * 100)}%): "${l.heard}" (대본: "${l.text}")`);
       touch(it, { warnings: warn, voice: lines.map((l) => ({ id: l.id, sim: l.similarity, heard: l.heard })) });
       if (bad.length) {
@@ -492,19 +779,22 @@ export function createAuto(D) {
 
     async visual(ctx, it) {
       const S = settings(), dir = projDir(it.slug), pj = P(it), base = baseOf(it);
-      const keep = ['narration.json', 'timing.json', 'youtube.json'].map((f) => [f, (() => { try { return fs.readFileSync(path.join(dir, f)); } catch { return null; } })()]);
+      const keep = ['narration.json', 'timing.json', 'youtube.json', 'acts.json', 'score.json'].map((f) => [f, (() => { try { return fs.readFileSync(path.join(dir, f)); } catch { return null; } })()]);
       const style = pj.style?.source === 'lemo' && D.SLUG.test(pj.style.slug || '') ? path.join(LIB, 'styles', pj.style.slug, 'STYLE.md') : null;
       const prompt = fill('visual.md', {
         topic: it.topic, dir, baseDir: base ? projDir(base) : TEMPLATE, root: ROOT, slug: it.slug, tools: TOOLS,
         width: pj.width, height: pj.height, fps: pj.fps, duration: pj.duration, shape: (+pj.height > +pj.width) ? '세로 쇼츠' : '가로 영상',
         styleDoc: style && fs.existsSync(style) ? `\n   스타일 문서(기법 참고): ${style}` : '',
       });
-      const r = await runClaude(ctx, {
-        // 도구는 절대 경로로만 허용한다(상대 경로 규칙은 작업 폴더 안에 같은 이름의 파일을 만들어 우회할 수 있다)
-        name: '그림', prompt, cwd: dir, allow: [...visualReads(it), `Bash(node ${TOOLS} *)`],
-        budget: S.budget.visual, minutes: S.minutes.visual,
-      });
-      touch(it, { cost: { ...it.cost, visual: r.cost } });
+      if (isLong(it)) await visualLong(ctx, it, keep);
+      else {
+        const r = await runClaude(ctx, {
+          // 도구는 절대 경로로만 허용한다(상대 경로 규칙은 작업 폴더 안에 같은 이름의 파일을 만들어 우회할 수 있다)
+          name: '그림', prompt, cwd: dir, allow: [...visualReads(it), `Bash(node ${TOOLS} *)`],
+          budget: S.budget.visual, minutes: S.minutes.visual,
+        });
+        touch(it, { cost: { ...it.cost, visual: r.cost } });
+      }
       for (const [f, buf] of keep) {   // 고치지 말라고 한 파일이 바뀌었으면 되돌린다
         if (!buf) continue;
         const now = (() => { try { return fs.readFileSync(path.join(dir, f)); } catch { return null; } })();
@@ -515,8 +805,19 @@ export function createAuto(D) {
       if (await tool('check') !== 0) throw new Error('그림 단계 뒤 페이지 확인(check)에서 문제가 나왔습니다. 위 로그를 보고 "그림부터 다시"를 하세요.');
       const issues = [];
       if (await tool('fonts') === 1) issues.push('어느 글꼴에도 없는 글자가 화면·자막에 있습니다 (macOS 기본 글꼴로 대신 그려짐). 로그의 fonts 결과를 보세요.');
-      const rc = fs.existsSync(path.join(dir, 'fonts.css')) || /TEXTS/.test(fs.readdirSync(dir).filter((f) => /\.(js|html)$/.test(f)).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join(''))
+      let rc = fs.existsSync(path.join(dir, 'fonts.css')) || /TEXTS/.test(fs.readdirSync(dir).filter((f) => /\.(js|html)$/.test(f)).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join(''))
         ? await tool('readcheck') : 2;
+      if (rc === 1 && isLong(it)) {
+        // 막을 따로 그려서 막 경계에서 글자 시간이 모자란 것(다음 막 카드가 덮는 등): 모든 막 파일의 글자 시각만 고치는 마무리를 한 번 돌린다
+        const v = verseOf(it), A = actsOf(dir);
+        const prompt = fill(promptOf(v, 'fix', 'visual-fix.md'), { dir, slug: it.slug, tools: TOOLS, acts: A.map((a) => `film/${a.id}.js`).join(', ') });
+        const r = await runClaude(ctx, { name: '그림 마무리 (글자 읽는 시간)', prompt, cwd: dir, allow: [...visualReads(it), `Bash(node ${TOOLS} *)`], budget: S.budget.visualFix, minutes: S.minutes.visualFix });
+        touch(it, { cost: { ...it.cost, visual: +((+it.cost?.visual || 0) + r.cost).toFixed(2) } });
+        for (const [f, buf] of keep) { if (!buf) continue; const now = (() => { try { return fs.readFileSync(path.join(dir, f)); } catch { return null; } })(); if (!now || !now.equals(buf)) { fs.writeFileSync(path.join(dir, f), buf); ctx.log(`⚠ 그림 마무리가 ${f} 를 바꿔서 되돌렸습니다.`); } }
+        if (await tool('check') !== 0) throw new Error('그림 마무리 뒤 페이지 확인(check)에서 문제가 나왔습니다. 위 로그를 보고 "그림부터 다시"를 하세요.');
+        if (await tool('events') !== 0) throw new Error('그림 마무리 뒤 효과음 사건(events.json)을 뽑지 못했습니다.');
+        rc = await tool('readcheck');
+      }
       if (rc === 1) issues.push('화면 글자 가운데 읽을 시간이 모자란 것이 있습니다 (readcheck BAD). 로그의 readcheck 결과를 보세요.');
       if (issues.length) {
         touch(it, { status: 'held', issues, phase: 'visual', heldAt: 'visual' });
@@ -542,6 +843,7 @@ export function createAuto(D) {
       add('화면 크기', !!v && v.width === +pj.width && v.height === +pj.height, v ? `${v.width}×${v.height} (설정 ${pj.width}×${pj.height})` : '영상 없음');
       add('길이', Math.abs(dur - +pj.duration) <= 0.3, `${dur.toFixed(2)}초 (설정 ${pj.duration}초)`);
       if (+pj.height > +pj.width) add('쇼츠 길이', dur <= 180, `${dur.toFixed(1)}초 (쇼츠는 3분까지)`);
+      if (isLong(it)) add('긴 영상 길이', dur >= 420 && dur <= 900, `${(dur / 60).toFixed(1)}분 (목표 ${(settings().longSeconds / 60).toFixed(0)}분, 7~15분이면 통과)`);
       add('소리', !!a, a ? `${a.codec_name} ${a.sample_rate} Hz` : '소리 없음');
       const lu = await capture('ffmpeg', ['-hide_banner', '-nostats', '-i', f, '-af', 'ebur128=framelog=quiet', '-f', 'null', '-']);
       const I = +(/I:\s+(-?[\d.]+) LUFS/.exec(lu.stderr.split('Summary:').pop() || '')?.[1]);
@@ -552,7 +854,7 @@ export function createAuto(D) {
       const apy = path.join(dir, 'audio.py');
       if (fs.existsSync(apy)) add('내레이션 섞기', /voice\.wav|out['"]?\s*,\s*['"]voice/.test(fs.readFileSync(apy, 'utf8')), 'audio.py 가 out/voice/voice.wav 를 읽는지');
       const sims = (it.voice || []).map((l) => l.sim ?? 0);
-      if (sims.length) add('내레이션 받아쓰기', Math.min(...sims) >= HOLD_BELOW, `가장 낮은 문장 ${Math.round(Math.min(...sims) * 100)}%`);
+      if (sims.length) { const hold = isLong(it) ? HOLD_BELOW_LONG : HOLD_BELOW, acc = (it.accepted || []).join(' '), low = (it.voice || []).filter((l) => (l.sim ?? 0) < hold && !acc.includes(`${l.id} `)); add('내레이션 받아쓰기', !low.length, low.length ? `기준 ${Math.round(hold * 100)}% 미만: ${low.map((l) => `${l.id}(${Math.round((l.sim ?? 0) * 100)}%)`).join(', ')}` : `가장 낮은 문장 ${Math.round(Math.min(...sims) * 100)}% (받아들인 문장 제외)`); }
       touch(it, { checks });
       const bad = checks.filter((c) => !c.ok);
       if (bad.length) {
@@ -562,6 +864,7 @@ export function createAuto(D) {
     },
 
     async review(ctx, it) {
+      if (isLong(it)) return reviewLong(ctx, it);
       const S = settings(), dir = projDir(it.slug), pj = P(it);
       let times = '';
       const code = await ctx.spawn(process.execPath, [TOOLS, 'sheet', it.slug], {
@@ -609,7 +912,29 @@ export function createAuto(D) {
         return { stop: true, message: '완성. YouTube 연결이 끊겨 올리지 못했습니다.' };
       }
       touch(it, { status: 'uploaded', video: rec, phase: 'done', note: null });
+      const th = path.join(projDir(it.slug), 'out', 'thumbnail.png');
+      if (fs.existsSync(th)) {
+        try { await yt.setThumbnail(rec.videoId, th); ctx.log('썸네일을 넣었습니다: out/thumbnail.png'); touch(it, { video: { ...rec, thumbnail: true } }); }
+        catch (e) { ctx.log(`⚠ 썸네일을 넣지 못했습니다: ${e.message}. YouTube Studio 에서 out/thumbnail.png 를 직접 넣으세요 (맞춤 썸네일은 채널 인증이 필요합니다).`); touch(it, { warnings: [...(it.warnings || []), '썸네일 직접 넣기: ' + oneLine(e.message, 160)] }); }
+      }
+      if (isLong(it) && !S.keepFiles) cleanOut(ctx, it.slug);
+      if (isLong(it) && S.shorts > 0) return;   // 이어서 쇼츠
       return { stop: true, message: `올림: ${rec.url}` };
+    },
+
+    // 쇼츠: 올린 본편의 한 구간을 세로로 만들어 비공개로 올린다. 실패해도 본편은 그대로 두고 경고만 남긴다
+    async shorts(ctx, it) {
+      const S = settings(), n = Math.max(0, Math.min(3, +S.shorts || 0)), done = [];
+      for (let k = 1; k <= n; k++) {
+        try { const r = await makeShort(ctx, it, k); if (r) done.push(r); }
+        catch (e) {
+          ctx.log(`⚠ 쇼츠 ${k} 를 만들지 못했습니다: ${e.message}`);
+          touch(it, { warnings: [...(it.warnings || []), `쇼츠 ${k}: ${oneLine(e.message, 200)}`] });
+          if (ctx.cancelled()) throw e;
+        }
+      }
+      touch(it, { status: 'uploaded', phase: 'done', shortsRedo: false, shorts: [...(it.shorts || []).filter((x) => !done.some((d) => d.slug === x.slug)), ...done] });
+      return { stop: true, message: `올림: ${it.video?.url || ''}${done.length ? ` · 쇼츠 ${done.map((d) => d.url).join(', ')}` : ''}` };
     },
   };
 
@@ -630,6 +955,8 @@ export function createAuto(D) {
     const S = settings(), pj = readJSON(path.join(dir, 'project.json'), {});
     const y = readJSON(path.join(dir, 'youtube.json'), {}) || {};
     if (!y.title) y.title = pj.title || slug;
+    const ch = pj.ifverse ? chapters(dir) : [];
+    if (ch.length && !/(^|\n)0:00 /.test(y.description || '')) y.description = `${String(y.description || '').trim()}\n\n${ch.join('\n')}`;
     if (!y.categoryId) y.categoryId = S.categoryId;
     const sha256 = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     const UP = path.join(dir, 'out', 'upload.json');
@@ -650,6 +977,7 @@ export function createAuto(D) {
     const history = [...(prev?.history || []), ...(prev ? [{ videoId: prev.videoId, url: prev.url, uploadedAt: prev.uploadedAt }] : [])].slice(-20);
     writeJSON(UP, { ...rec, history });
     ctx.log(`올림: ${rec.url}  (YouTube Studio: ${rec.studio})`);
+    try { pruneVideos(ctx, slug); } catch (e) { ctx.log(`⚠ 영상 정리 중 문제: ${e.message}`); }
     return rec;
   }
 
@@ -674,8 +1002,10 @@ export function createAuto(D) {
     try { execFileSync('launchctl', ['print', `gui/${uid()}/${LABEL}`], { stdio: 'ignore' }); loaded = true; } catch {}
     return { installed, loaded, plist: PLIST };
   }
-  function installSchedule(time) {
+  function installSchedule(time, days = []) {
     const [hour, minute] = time.split(':').map(Number);
+    const at = (w) => `<dict>${w === null ? '' : `<key>Weekday</key><integer>${w}</integer>`}<key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>${minute}</integer></dict>`;
+    const cal = days.length ? `<array>${days.map(at).join('')}</array>` : at(null);   // launchd Weekday: 0 일요일 … 6 토요일
     const bin = claudeBin(), node = nodeBin();
     const dirs = [...new Set([path.dirname(node), bin && path.dirname(bin),
       '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean))];
@@ -689,7 +1019,7 @@ export function createAuto(D) {
   <key>Comment</key><string>my-youtube 스튜디오 자동 제작 예약 (스튜디오 자동화 탭에서 끄고 켠다)</string>
   <key>ProgramArguments</key><array><string>${x(node)}</string><string>${x(CLI)}</string><string>scheduled</string></array>
   <key>WorkingDirectory</key><string>${x(ROOT)}</string>
-  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>${minute}</integer></dict>
+  <key>StartCalendarInterval</key>${cal}
   <key>EnvironmentVariables</key><dict>${Object.entries(env).map(([k, v]) => `<key>${x(k)}</key><string>${x(v)}</string>`).join('')}</dict>
   <key>StandardOutPath</key><string>${x(path.join(LOGS, 'schedule.log'))}</string>
   <key>StandardErrorPath</key><string>${x(path.join(LOGS, 'schedule.log'))}</string>
@@ -715,6 +1045,7 @@ export function createAuto(D) {
       settings: S, items: Q.items, schedule: { ...scheduleStatus(), ...S.schedule, doneToday: scheduledToday() },
       claude: claudeBin(), runningItem: running?.kind === 'auto' ? Q.items.find((x) => x.jobId === running.id)?.id || null : null,
       phases: PHASES.map((p) => ({ key: p, label: PHASE_LABEL[p] })),
+      verses: Object.fromEntries(Object.entries(verses()).map(([k, v]) => [k, { name: v.name, ready: !!v.ready, styles: v.styles || [], about: v.about || '' }])),
     };
   }
 

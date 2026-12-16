@@ -1,0 +1,64 @@
+{
+ "comment": "IFVERSE 우주(주제 묶음)마다 어울리는 Lemo-Opuscar 스타일과 자동 제작에 쓰는 기반 프로젝트. ready 가 false 인 우주는 기반(부품·KIT.md)이 아직 시험되지 않아 대기열이 거절한다. styles 의 첫째가 주 스타일.",
+ "verses": {
+  "past": {
+   "name": "과거",
+   "ready": true,
+   "base": "ifverse-past",
+   "styles": [
+    "hd-2d"
+   ],
+   "about": "한국사(삼국~조선~근대) 속으로 현대의 물건·지식·사람이 하나 떨어지는 이야기. 대체역사, 타임슬립.",
+   "music": "한국 악기(가야금·대금·해금·장구·북) 합성, 작은 민속 악기 편성",
+   "why": "2026-12-13 사용자 선택. 조명·안개·틸트시프트가 있는 3D 미니어처 마을에 픽셀 인물이 서 있다. 등불·창문 빛이 이야기를 끌고, 대사 상자(RPG 문법)로 인물이 말한다. 이전 판화 콜라주 기반(projects/ifverse-past-engraving)은 품질 문제로 쓰지 않는다."
+  },
+  "now": {
+   "name": "지금",
+   "ready": false,
+   "base": "ifverse-now",
+   "styles": [
+    "halftone-dossier",
+    "isometric-picture-book"
+   ],
+   "about": "오늘의 한국에서 규칙 하나가 바뀌는 이야기(돈·시간·기술·일상). 예: 하루가 30시간이라면, 현금이 사라진다면.",
+   "music": "가벼운 전자 피아노·마림바",
+   "why": "두꺼운 외곽선과 반짝이는 눈의 인물이라 표정 연기가 되고, 큰 제목·도장이 썸네일과 잘 맞는다. 규칙을 보여 주는 장면은 isometric-picture-book."
+  },
+  "dark": {
+   "name": "어둠",
+   "ready": false,
+   "base": "ifverse-dark",
+   "styles": [
+    "one-bit-dither",
+    "scratch-film"
+   ],
+   "about": "작은 변화가 무섭게 번지는 근미래 디스토피아. 실존 인물·현재 정치·실제 참사는 다루지 않는다.",
+   "music": "낮은 드론·맥박 같은 타악",
+   "why": "흑백 점 화면과 긁힌 필름의 차가운 질감이 디스토피아에 맞다."
+  },
+  "bright": {
+   "name": "빛",
+   "ready": false,
+   "base": "ifverse-bright",
+   "styles": [
+    "watercolor",
+    "paper-popup"
+   ],
+   "about": "모두가 바라던 세상(유토피아)이 이뤄졌을 때 생기는 뜻밖의 대가.",
+   "music": "밝은 현악·종소리",
+   "why": "번지는 수채의 따뜻함이 유토피아의 밝은 겉모습과 맞고, 그 아래 대가를 대비시키기 좋다."
+  },
+  "nature": {
+   "name": "자연",
+   "ready": false,
+   "base": "ifverse-nature",
+   "styles": [
+    "flat-space-explainer",
+    "colored-pencil"
+   ],
+   "about": "자연법칙이나 지구 조건이 바뀐다면(달이 없다면, 산소가 2배라면). 과학 근거가 중심.",
+   "music": "넓은 패드·피치카토",
+   "why": "크기 비교(지구·달·사람)를 한 화면에서 보여 주는 문법. 과학 근거 장면은 colored-pencil."
+  }
+ }
+}

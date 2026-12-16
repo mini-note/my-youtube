@@ -1,0 +1,27 @@
+{
+  "sections": [
+    {"from": "l1", "to": "l3", "mood": "open"},
+    {"from": "l4", "to": "l11", "mood": "wonder"},
+    {"from": "l12", "to": "l29", "mood": "space"},
+    {"from": "l30", "to": "l36", "mood": "tension"},
+    {"from": "l37", "to": "l48", "mood": "wonder"},
+    {"from": "l49", "to": "l58", "mood": "tension"},
+    {"from": "l59", "to": "l62", "mood": "wonder"},
+    {"from": "l63", "to": "l69", "mood": "calm"},
+    {"from": "l70", "to": "l85", "mood": "tension"},
+    {"from": "l86", "to": "l92", "mood": "hope"},
+    {"from": "l93", "to": "l99", "mood": "space"},
+    {"from": "l100", "to": "l112", "mood": "ending"}
+  ],
+  "ambience": [
+    {"from": "l1", "to": "l3", "kind": "space"},
+    {"from": "l4", "to": "l11", "kind": "night"},
+    {"from": "l12", "to": "l48", "kind": "space"},
+    {"from": "l49", "to": "l58", "kind": "city"},
+    {"from": "l59", "to": "l69", "kind": "night"},
+    {"from": "l70", "to": "l85", "kind": "space"},
+    {"from": "l86", "to": "l92", "kind": "city"},
+    {"from": "l93", "to": "l99", "kind": "space"},
+    {"from": "l100", "to": "l112", "kind": "night"}
+  ]
+}

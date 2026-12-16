@@ -5,7 +5,6 @@ out/subtitles.srt (유튜브 자막 파일)도 쓴다.
     tools/whisperx/.venv/bin/python studio/voice/align.py projects/<이름>
 모델 캐시는 tools/whisperx/hf 에 둔다.
 """
-import difflib
 import json
 import os
 import re
@@ -34,28 +33,45 @@ asr = whisperx.load_model(os.environ.get('WHISPER_MODEL', 'large-v3-turbo'), dev
 align_model, meta = whisperx.load_align_model(language_code='ko', device='cpu')
 print(f'모델 준비 {time.time() - t0:.0f}초', flush=True)
 
-norm = lambda s: re.sub(r'[\s.,!?、，。·~…"\'()\-]+', '', s)
+# 대본과 받아쓰기 비교(숫자·단위·영문 약자를 한글 읽기로 바꿔 본다): textmatch.py
+sys.path.insert(0, HERE)
+from textmatch import similarity  # noqa: E402
+
+
+# 받아쓰기 기억: 같은 음성 파일(같은 대본)은 다시 받아쓰지 않는다 (다시 읽히기 때 바뀐 문장만)
+import hashlib  # noqa: E402
+CP = os.path.join(vdir, 'asr_cache.json')
+try: CACHE = json.load(open(CP, encoding='utf-8'))
+except Exception: CACHE = {}
 words, bad = [], 0
 for ln in T['lines']:
-    audio = whisperx.load_audio(os.path.join(vdir, ln['id'] + '.wav'))
-    dur = len(audio) / 16000
-    heard = ' '.join(s['text'].strip() for s in asr.transcribe(audio, batch_size=4, language='ko')['segments']).strip()
-    sim = difflib.SequenceMatcher(None, norm(ln['text']), norm(heard)).ratio()
+    wav = os.path.join(vdir, ln['id'] + '.wav')
+    key = hashlib.sha1(open(wav, 'rb').read()).hexdigest() + ':' + hashlib.sha1(ln['text'].encode()).hexdigest()[:12]
+    if key in CACHE:
+        heard, rel = CACHE[key]['heard'], CACHE[key]['words']
+    else:
+        audio = whisperx.load_audio(wav)
+        dur = len(audio) / 16000
+        heard = ' '.join(s['text'].strip() for s in asr.transcribe(audio, batch_size=4, language='ko')['segments']).strip()
+        al = whisperx.align([{'text': ln['text'], 'start': 0.0, 'end': dur}], align_model, meta, audio, 'cpu', return_char_alignments=False)
+        ws = al.get('word_segments', [])
+        # 시각이 안 붙은 단어는 앞뒤 단어 사이에 끼워 넣는다
+        for k, w in enumerate(ws):
+            if w.get('start') is None:
+                prev_e = ws[k - 1]['end'] if k and ws[k - 1].get('end') is not None else 0.0
+                nxt = next((x['start'] for x in ws[k + 1:] if x.get('start') is not None), dur)
+                w['start'], w['end'] = prev_e, max(prev_e, nxt)
+        rel = [[w['word'], float(w['start']), float(w['end'])] for w in ws]
+        CACHE[key] = {'heard': heard, 'words': rel}
+    sim = similarity(ln['text'], heard)
     ln['heard'], ln['similarity'] = heard, round(sim, 3)
-    al = whisperx.align([{'text': ln['text'], 'start': 0.0, 'end': dur}], align_model, meta, audio, 'cpu', return_char_alignments=False)
-    ws = al.get('word_segments', [])
-    # 시각이 안 붙은 단어는 앞뒤 단어 사이에 끼워 넣는다
-    for k, w in enumerate(ws):
-        if w.get('start') is None:
-            prev_e = ws[k - 1]['end'] if k and ws[k - 1].get('end') is not None else 0.0
-            nxt = next((x['start'] for x in ws[k + 1:] if x.get('start') is not None), dur)
-            w['start'], w['end'] = prev_e, max(prev_e, nxt)
-    for w in ws:
-        words.append({'w': w['word'], 's': round(ln['start'] + w['start'], 3), 'e': round(ln['start'] + w['end'], 3), 'line': ln['id']})
+    for w, a, b in rel:
+        words.append({'w': w, 's': round(ln['start'] + a, 3), 'e': round(ln['start'] + b, 3), 'line': ln['id']})
     flag = '' if sim >= 0.85 else '   ← 대본과 다르게 들림. 들어 보고 문장을 고치거나 다시 만드세요'
     bad += sim < 0.85
     print(f'{ln["id"]}: 일치 {sim:.0%} | 들린 말: {heard}{flag}', flush=True)
 
+json.dump(CACHE, open(CP, 'w', encoding='utf-8'), ensure_ascii=False)
 T['words'] = words
 json.dump(T, open(tp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 

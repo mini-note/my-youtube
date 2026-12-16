@@ -4,7 +4,7 @@
 //   client_secret.json  Google Cloud 에서 받은 "데스크톱 앱" OAuth 클라이언트 (사용자가 스튜디오에서 넣는다)
 //   token.json          refresh_token 과 연결된 채널 이름 (권한 600)
 //
-// 시험용으로 주소를 바꿀 수 있다: YT_AUTH_URL, YT_TOKEN_URL, YT_REVOKE_URL, YT_API_URL, YT_UPLOAD_URL
+// 시험용으로 주소를 바꿀 수 있다: YT_AUTH_URL, YT_TOKEN_URL, YT_REVOKE_URL, YT_API_URL, YT_UPLOAD_URL, YT_ANALYTICS_URL, YT_REPORTING_URL
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -17,9 +17,13 @@ export const ENDPOINTS = {
   revoke: process.env.YT_REVOKE_URL || 'https://oauth2.googleapis.com/revoke',
   api: process.env.YT_API_URL || 'https://www.googleapis.com/youtube/v3',
   upload: process.env.YT_UPLOAD_URL || 'https://www.googleapis.com/upload/youtube/v3',
+  analytics: process.env.YT_ANALYTICS_URL || 'https://youtubeanalytics.googleapis.com/v2',
+  reporting: process.env.YT_REPORTING_URL || 'https://youtubereporting.googleapis.com/v1',
 };
-// 올리기 + 내 채널·내 영상 읽기(연결된 채널 이름, 올린 뒤 상태 확인). 영상 수정·삭제 권한은 받지 않는다.
-export const SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly'];
+// 올리기 + 내 채널·내 영상 읽기(연결된 채널 이름, 올린 뒤 상태 확인) + 내 채널 분석 읽기(조회·시청 유지율·유입 경로·노출·클릭률).
+// 영상 수정·삭제 권한은 받지 않는다. 꼭 있어야 하는 것은 올리기(SCOPES[0])뿐이고, 분석 읽기는 빠져도 올리기는 된다.
+export const ANALYTICS_SCOPE = 'https://www.googleapis.com/auth/yt-analytics.readonly';
+export const SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly', ANALYTICS_SCOPE];
 const CHUNK = 8 * 1024 * 1024;   // 256 KiB 의 배수여야 한다
 
 const b64url = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -68,7 +72,8 @@ export function videoResource(y, { privacy = 'private', publishAt = null, madeFo
   };
 }
 
-export function createYouTube(dir) {
+// dataDirs: YouTube 에서 받아 저장한 분석 자료 폴더. 연결을 끊거나 권한이 취소되면 함께 지운다.
+export function createYouTube(dir, { dataDirs = [] } = {}) {
   const CLIENT = path.join(dir, 'client_secret.json'), TOKEN = path.join(dir, 'token.json');
   let access = null;       // { token, exp }
   let pending = null;      // 진행 중인 로그인: { server, timer }
@@ -87,6 +92,7 @@ export function createYouTube(dir) {
     return {
       configured: !!c, clientType: c?.type || null,
       connected: !!t?.refresh_token, channel: t?.channel || null, connectedAt: t?.obtainedAt || null,
+      analytics: String(t?.scope || '').split(/\s+/).includes(ANALYTICS_SCOPE),
       pending: !!pending, lastError,
     };
   }
@@ -164,6 +170,10 @@ export function createYouTube(dir) {
     return { url: `${ENDPOINTS.auth}?${q}` };
   }
 
+  function dropData() {
+    for (const d of dataDirs) try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+  }
+
   async function accessToken(force = false) {
     if (!force && access && access.exp > Date.now() + 60 * 1000) return access.token;
     const c = client(), t = readJSON(TOKEN);
@@ -176,6 +186,7 @@ export function createYouTube(dir) {
       if (e.oauth === 'invalid_grant') {
         lastError = 'YouTube 연결이 끊겼습니다(권한 취소·만료). 자동화 탭에서 다시 연결하세요.';
         try { fs.rmSync(TOKEN); } catch {}
+        dropData();
         access = null;
         throw new Error(lastError);
       }
@@ -183,9 +194,9 @@ export function createYouTube(dir) {
     }
   }
 
-  async function api(pathq, { method = 'GET', body } = {}) {
+  async function api(pathq, { method = 'GET', body, base = ENDPOINTS.api } = {}) {
     for (let attempt = 0; ; attempt++) {
-      const r = await fetch(`${ENDPOINTS.api}${pathq}`, {
+      const r = await fetch(`${base}${pathq}`, {
         method, headers: { Authorization: `Bearer ${await accessToken(attempt > 0)}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       });
@@ -209,6 +220,7 @@ export function createYouTube(dir) {
       try { await fetch(ENDPOINTS.revoke, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: t.refresh_token }) }); } catch {}
     }
     try { fs.rmSync(TOKEN); } catch {}
+    dropData();
     access = null; lastError = null;
     return status();
   }
@@ -290,7 +302,48 @@ export function createYouTube(dir) {
     }
   }
 
-  return { status, saveClient, connect, disconnect, upload, fetchChannel, videoStatus, accessToken };
+  // 맞춤 썸네일 (thumbnails.set, 2MB 이하 PNG·JPEG). 채널 인증(전화번호)을 마치지 않았으면 403 으로 거절된다.
+  async function setThumbnail(videoId, file) {
+    const buf = await fsp.readFile(file);
+    if (buf.length > 2 * 1024 * 1024) throw new Error(`썸네일이 2MB 를 넘습니다 (${Math.round(buf.length / 1024)} KB).`);
+    const type = /\.jpe?g$/i.test(file) ? 'image/jpeg' : 'image/png';
+    for (let attempt = 0; ; attempt++) {
+      const r = await fetch(`${ENDPOINTS.upload}/thumbnails/set?videoId=${encodeURIComponent(videoId)}&uploadType=media`, {
+        method: 'POST', headers: { Authorization: `Bearer ${await accessToken(attempt > 0)}`, 'Content-Type': type, 'Content-Length': String(buf.length) }, body: buf,
+      });
+      if (r.status === 401 && attempt === 0) continue;
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(apiError(r.status, j));
+      return j;
+    }
+  }
+
+  // 분석 읽기 (yt-analytics.readonly). 권한 없이 연결했으면 다시 연결하라고 알린다.
+  function needAnalytics() {
+    if (!status().analytics) throw new Error('YouTube 분석 읽기 권한이 없습니다. 스튜디오 자동화 탭에서 [다시 연결]을 누르고 "YouTube 분석" 권한에도 체크하세요.');
+  }
+  // YouTube Analytics API reports.query: ids=channel==MINE 가 기본. params 는 startDate·endDate·metrics·dimensions·filters·sort·maxResults.
+  async function analytics(params) {
+    needAnalytics();
+    const q = new URLSearchParams({ ids: 'channel==MINE', ...params });
+    return api(`/reports?${q}`, { base: ENDPOINTS.analytics });
+  }
+  // YouTube Reporting API (하루 단위 CSV 보고서. 노출 수·노출 클릭률은 이쪽 reach 보고서에만 있다).
+  async function reporting(pathq, opts = {}) {
+    needAnalytics();
+    return api(pathq, { ...opts, base: ENDPOINTS.reporting });
+  }
+  async function download(url) {
+    needAnalytics();
+    for (let attempt = 0; ; attempt++) {
+      const r = await fetch(url, { headers: { Authorization: `Bearer ${await accessToken(attempt > 0)}` } });
+      if (r.status === 401 && attempt === 0) continue;
+      if (!r.ok) throw new Error(apiError(r.status, await r.json().catch(() => ({}))));
+      return r.text();
+    }
+  }
+
+  return { status, saveClient, connect, disconnect, upload, setThumbnail, fetchChannel, videoStatus, accessToken, analytics, reporting, download };
 }
 
 function apiError(code, j) {
@@ -305,7 +358,9 @@ function apiError(code, j) {
     invalidTitle: '제목이 YouTube 규칙에 맞지 않습니다.',
     invalidDescription: '설명이 YouTube 규칙에 맞지 않습니다.',
     invalidPublishAt: '예약 공개 시각이 맞지 않습니다.',
-    accessNotConfigured: 'Google Cloud 프로젝트에서 YouTube Data API v3 를 사용 설정하지 않았습니다.',
-  }[reason];
+    accessNotConfigured: `Google Cloud 프로젝트에서 ${/youtubeanalytics/.test(msg) ? 'YouTube Analytics API' : /youtubereporting/.test(msg) ? 'YouTube Reporting API' : 'YouTube Data API v3'} 를 사용 설정하지 않았습니다.`,
+    insufficientPermissions: '권한이 모자랍니다. 자동화 탭에서 [다시 연결]을 누르고 권한을 모두 허용하세요.',
+    ACCESS_TOKEN_SCOPE_INSUFFICIENT: '권한이 모자랍니다. 자동화 탭에서 [다시 연결]을 누르고 권한을 모두 허용하세요.',
+  }[reason] || (/SERVICE_DISABLED|has not been used in project|is disabled/.test(msg) ? `Google Cloud 프로젝트에서 ${/youtubeanalytics/.test(msg) ? 'YouTube Analytics API' : /youtubereporting/.test(msg) ? 'YouTube Reporting API' : '이 API'} 를 사용 설정하세요.` : '');
   return `YouTube API ${code}${reason ? ' ' + reason : ''}: ${hint || msg || '알 수 없는 오류'}`;
 }

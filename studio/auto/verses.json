@@ -1,0 +1,23 @@
+{
+ "comment": "IFVERSE 시리즈(주제 묶음)마다 어울리는 Lemo-Opuscar 스타일과 자동 제작에 쓰는 기반 프로젝트. ready 가 false 인 시리즈는 대기열이 거절한다. styles 의 첫째가 주 스타일. prompts 로 단계 프롬프트를 시리즈 전용 파일로 바꿀 수 있다. 2026-12-13 초기화: 예전 구성은 archive/2026-12-13-verses.json. 2026-12-13 정리: 닫힌 '과거' 시리즈는 archive/2026-12-13-verses-past.json 으로 옮겼다.",
+ "verses": {
+  "cosmos": {
+   "name": "지구와 우주",
+   "ready": true,
+   "base": "ifverse-cosmos",
+   "styles": [
+    "flat-space-explainer"
+   ],
+   "about": "지구·달·태양·우주의 법칙 하나가 바뀌면 무슨 일이 벌어지는지, 서울에 사는 '나'에게 무슨 일이 생기는지를 시간 순서나 크기 여행으로 따라가는 과학 '만약'.",
+   "music": "비브라폰·마림바·글로켄슈필·하프·피치카토 베이스, 우주에서는 활로 켠 패드",
+   "prompts": {
+    "script": "script-long-cosmos.md",
+    "visual": "visual-act-cosmos.md",
+    "thumbs": "thumbs-cosmos.md",
+    "review": "review-long-cosmos.md",
+    "short": "short-cosmos.md"
+   },
+   "why": "2026-12-13 사용자 선택(후보 A~E 중 E, 하나만 먼저). 단색 면과 두 겹 링 빛, 실제 비율, 렌즈 눈을 가진 안내 캐릭터가 크기와 시간을 쉽게 보여 준다."
+  }
+ }
+}

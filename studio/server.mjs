@@ -597,7 +597,7 @@ function sse(res) {
 }
 
 // YouTube 연결과 자동 제작 (studio/youtube.mjs, studio/auto.mjs)
-const yt = createYouTube(SECRETS);
+const yt = createYouTube(SECRETS, { dataDirs: [path.join(ROOT, 'auto', 'stats')] });   // 분석 자료(studio/auto/stats.mjs)는 연결을 끊으면 지운다
 const auto = createAuto({ ROOT, PROJECTS, LIB, TEMPLATE, SLUG, yt, projectMeta, stepsFor, createProject });
 auto.recover();
 
