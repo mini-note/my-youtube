@@ -6,7 +6,7 @@ import * as B from '../kit/bodies.js';
 import { lupe } from '../kit/lupe.js';
 import { FONT, spaced } from '../kit/ui.js';
 
-const TITLE = ['관측', '루페'], TAG = '만약을, 실제 과학으로 관측합니다';
+const TITLE = ['관측', '루페'], TAG = '지구와 우주를, 실제 과학으로 관측합니다';
 
 function logo(g, x, y, size, align = 'left') {
   g.save(); g.textBaseline = 'alphabetic'; g.font = `800 ${size}px ${FONT.ko}`;
@@ -26,10 +26,12 @@ export function banner(g) {
   B.earth(g, -30, 560, 330, { lon: 127, lat: 30, sun: [1, -.2], phase: .45, lights: 1 });
   // 궤도 점선: 지구에서 해 쪽으로 화면을 가로지른다
   B.orbit(g, 960, 1250, 1300, 760, 0, C.mist, { from: .62, to: .88, dash: [3, 16], w: 3 });
+  // 글자 뒤는 비운다: 별과 궤도 점선이 글자 틈으로 비치지 않게 바탕색으로 덮는다
+  g.fillStyle = C.night; g.fillRect(715, 440, 660, 130); g.fillRect(715, 570, 725, 115);
   // 안전 영역 안: 루페가 렌즈를 내밀어 오른쪽(글자 쪽)을 본다
   lupe(g, 575, 560, 250, { zoom: 1, look: [.9, -.1], armR: 1.2, armL: .3, blush: .5 });
-  logo(g, 742, 585, 150);
-  g.save(); g.fillStyle = C.mist; g.font = `700 38px ${FONT.ko}`; spaced(g, TAG, 748, 660, 2, 'left'); g.restore();
+  logo(g, 764, 585, 150);
+  g.save(); g.fillStyle = C.mist; g.font = `700 38px ${FONT.ko}`; spaced(g, TAG, 770, 660, 2, 'left'); g.restore();
   // 오른쪽 끝(안전 영역 안쪽 가장자리): 작은 고리 행성
   B.planet(g, 1425, 470, 46, 'saturn');
   g.restore();
