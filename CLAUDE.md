@@ -123,6 +123,8 @@
 - WhisperX (받아쓰기·단어 시각, BSD-2-Clause): 환경 `tools/whisperx/.venv` (Python 3.12, whisperx 3.8.6), 모델 캐시 `tools/whisperx/hf` (`HF_HOME`).
   - 받아쓰기 모델 large-v3-turbo(CPU, int8), 한국어 정렬 모델 kresnik/wav2vec2-large-xlsr-korean(Apache-2.0). 시험에서 숫자·영문 단어(AI)에도 단어 시각이 붙었다.
   - 용량 약 3.8GB. torchcodec가 FFmpeg 8을 못 읽는다는 경고가 뜨지만, 오디오는 ffmpeg 명령으로 읽어서 문제없다. 시스템 ffmpeg는 건드리지 않는다.
+- VoxCPM2 (음성 합성, Apache-2.0, 2026-12-21 시험 설치, 아직 스튜디오에 연결하지 않음): `tools/voxcpm/` (환경 `.venv` Python 3.12 + mlx-audio 0.6.12, 모델 `hf`의 `mlx-community/VoxCPM2-8bit`, 약 3.5GB). 맥 GPU로 음성 1초에 1~1.5초, 출력 48 kHz.
+  - 기준 음성 없이 글 설명으로 새 목소리를 만든다(`design.py`). 설명은 영어로 쓴다(한국어 설명은 잘 반영되지 않았다). 고른 후보 하나를 기준 음성으로 고정해 나머지 문장을 읽힌다.
 - 시험 스크립트와 결과: `tools/voice-test/` (`cosy_test.py`, `whisperx_test.py`, `out/`).
 - 둘 다 mgaudio처럼 하위 프로세스로 실행해서 파일만 받는다. 다른 환경에서 import하지 않는다.
 
